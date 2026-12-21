@@ -195,7 +195,7 @@ function newBoardCard() {
       <input id="nbName" name="name" type="text" maxlength="40" value="${esc(n.name)}" placeholder="${esc(defaultBoardName(n.espnId))}">
       <div class="two">
         <div><label for="nbSize">Size</label><select id="nbSize" name="size"><option value="25" ${size === 25 ? "selected" : ""}>25 squares (5×5)</option><option value="100" ${size === 100 ? "selected" : ""}>100 squares (10×10)</option></select></div>
-        <div><label for="nbPrice">Price per square ($)</label><input id="nbPrice" name="price" type="number" min="1" step="1" value="${esc(n.price)}"></div>
+        <div><label for="nbPrice">Price per square ($)</label><input id="nbPrice" name="price" type="number" min="5" max="1000" step="5" value="${esc(n.price)}"></div>
       </div>
       <div class="two">
         <div><label for="nbQ1">End of Q1 (% of pot)</label><input id="nbQ1" name="q1" type="number" min="0" max="100" value="${esc(n.q1)}"></div>

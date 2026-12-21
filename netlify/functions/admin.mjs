@@ -354,7 +354,7 @@ async function waitlistAction(me, { id, action }) {
 async function createBoard(me, body) {
   const size = Number(body.size) === 100 ? 100 : 25;
   const priceCents = Math.round(Number(body.price) * 100);
-  if (!Number.isFinite(priceCents) || priceCents < 100 || priceCents > 100000) throw new HttpError(400, "Price must be between $1 and $1,000 a square.");
+  if (!Number.isFinite(priceCents) || priceCents < 500 || priceCents > 100000 || priceCents % 500) throw new HttpError(400, "Price must be in $5 steps, from $5 to $1,000 a square.");
   const pct = [body.q1, body.q2, body.q3].map((x) => Number(x) || 0);
   if (pct.some((x) => x < 0 || x > 100)) throw new HttpError(400, "Quarter percentages must be 0-100.");
   const potCents = size * priceCents;
