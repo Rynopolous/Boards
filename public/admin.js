@@ -11,7 +11,7 @@ const TABS = [
 const st = {
   data: null, tab: (location.hash.slice(1) || "todo"), filter: localStorage.getItem("sb_filter") || "all", quarter: {}, search: "",
   schedule: null, scheduleErr: "", gameId: null,
-  nb: { open: false, espnId: "", size: "25", price: "20", perScore: "0", q1: "20", q2: "30", q3: "20" }, // new-board form, kept across refreshes
+  nb: { open: false, espnId: "", name: "", size: "25", price: "20", perScore: "0", q1: "20", q2: "30", q3: "20" }, // new-board form, kept across refreshes
 };
 
 /** Upcoming NFL games for the dropdowns, loaded once. */
@@ -29,7 +29,7 @@ function scheduleOptions(selected) {
   if (!st.schedule) return `<option value="">Loading the NFL schedule…</option>`;
   if (!st.schedule.length) return `<option value="">No upcoming games found</option>`;
   return `<option value="">Pick a game…</option>` + st.schedule.map((g) =>
-    `<option value="${g.espnId}" ${g.espnId === selected ? "selected" : ""}>${esc(g.name)} · ${esc(kickoff(g.startsAt))}${g.note ? ` · ${esc(g.note)}` : ""}${g.state === "in" ? " · LIVE" : ""}</option>`).join("");
+    `<option value="${g.espnId}" ${g.espnId === selected ? "selected" : ""}>${esc(g.away?.abbr === "TBD" && g.note ? g.note : g.name)} · ${esc(kickoff(g.startsAt))}${g.note ? ` · ${esc(g.note)}` : ""}${g.state === "in" ? " · LIVE" : ""}</option>`).join("");
 }
 
 function smsLink(phone, body) {
@@ -166,6 +166,15 @@ function splitTag(o) {
   return o.coNames?.length ? `<div class="small muted">split with ${o.coNames.map(esc).join(", ")}</div>` : "";
 }
 
+/** What a new board is called if no name is typed: the game's title. */
+function defaultBoardName(espnId) {
+  const g = st.schedule?.find((x) => x.espnId === espnId);
+  if (!g) return "e.g. Playoff board";
+  const tbd = g.away?.abbr === "TBD" || g.home?.abbr === "TBD";
+  const note = /super bowl|wild card|divisional|championship/i.test(g.note || "") ? g.note : null;
+  return tbd ? note || "Teams TBD" : note ? `${note}: ${g.away.abbr} ${/super bowl/i.test(note) ? "vs" : "@"} ${g.home.abbr}` : `${g.away.abbr} @ ${g.home.abbr}`;
+}
+
 function newBoardCard() {
   const n = st.nb;
   if (n.open) loadSchedule();
@@ -179,6 +188,8 @@ function newBoardCard() {
   return `<div class="card"><details id="nbDetails" ${n.open ? "open" : ""}><summary><strong>+ Start a new board</strong> <span class="small muted">for an upcoming NFL game</span></summary>
     <form id="newBoardForm" autocomplete="off">
       <label for="nbGame">Game</label><select id="nbGame" name="espnId">${scheduleOptions(n.espnId)}</select>
+      <label for="nbName">Board name <span class="muted" style="font-weight:400">(optional)</span></label>
+      <input id="nbName" name="name" type="text" maxlength="40" value="${esc(n.name)}" placeholder="${esc(defaultBoardName(n.espnId))}">
       <div class="two">
         <div><label for="nbSize">Size</label><select id="nbSize" name="size"><option value="25" ${size === 25 ? "selected" : ""}>25 squares (5×5)</option><option value="100" ${size === 100 ? "selected" : ""}>100 squares (10×10)</option></select></div>
         <div><label for="nbPrice">Price per square ($)</label><input id="nbPrice" name="price" type="number" min="1" step="1" value="${esc(n.price)}"></div>
@@ -287,10 +298,11 @@ function renderBoards() {
         <button class="btn green small" data-board="${b.id}" data-bact="draw" ${b.counts.pending ? "disabled title='Resolve unpaid squares first'" : ""}>Draw numbers</button>
       </div>`;
     const g = d.games.find((x) => x.id === b.gameId);
-    const meta = `${b.size} squares · ${money(b.priceCents)} each${g?.startsAt ? ` · ${esc(kickoff(g.startsAt))}` : ""}${g?.auto ? " · auto scoring" : ""}`;
+    const tbd = ["AFC", "NFC", "TBD"].includes(b.teams.afc);
+    const meta = `${g && g.name !== b.name ? `${esc(g.name)} · ` : ""}${tbd ? "teams TBD · " : `${esc(b.teams.afc)} / ${esc(b.teams.nfc)} · `}${b.size} squares · ${money(b.priceCents)} each${g?.startsAt ? ` · ${esc(kickoff(g.startsAt))}` : ""}${g?.auto ? " · auto scoring" : ""}`;
     const stText = { open: "Open to everyone", priority: `Waitlist only until ${b.priorityUntil ? when(b.priorityUntil) : ""}`, closed: "Not selling", locked: "Numbers drawn" }[b.status];
     return `<div class="card">
-      <div class="spread"><h2 style="margin:0">${esc(b.name)}</h2><span class="badge ${b.status}">${stText}</span></div>
+      <div class="spread"><h2 style="margin:0">${esc(b.name)} <button class="btn ghost small" data-board="${b.id}" data-bact="rename" title="Rename">Rename</button></h2><span class="badge ${b.status}">${stText}</span></div>
       <p class="small muted" style="margin:2px 0">${meta}</p>
       <p class="small">${b.counts.paid} paid · ${b.counts.pending} unpaid · ${b.counts.open} open · collected ${money(b.counts.paid * b.priceCents)}</p>
       ${actions}
@@ -486,9 +498,11 @@ document.addEventListener("click", async (e) => {
     const b = st.data.boards.find((x) => x.id === boardId);
     let hours;
     if (action === "open_waitlist") { hours = prompt("How many hours should waitlist people get first pick?", "24"); if (hours == null) return; }
+    let name;
+    if (action === "rename") { name = prompt("Board name (players see this):", b.name); if (name == null || !name.trim()) return; }
     if (action === "hide" && !confirm(`Move ${b.name} to Past boards? It comes off the public page and stays saved for admins.`)) return;
     if (action === "draw" && !confirm(`Draw ${b.name}'s numbers now? This locks the board: no more sales, and the numbers can't be redrawn. Tip: do it on a screen share or video so everyone sees it.`)) return;
-    act("board", { boardId, action, hours }, { open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!", hide: "Moved to Past boards", unhide: "Back on the public page" }[action]).catch(() => {});
+    act("board", { boardId, action, hours, name }, { rename: "Renamed", open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!", hide: "Moved to Past boards", unhide: "Back on the public page" }[action]).catch(() => {});
     return;
   }
 
@@ -540,7 +554,7 @@ document.addEventListener("change", (e) => {
 function saveNb(e) {
   const f = e.target.closest("#newBoardForm");
   if (!f) return false;
-  for (const k of ["espnId", "size", "price", "perScore", "q1", "q2", "q3"]) st.nb[k] = f.elements[k].value;
+  for (const k of ["espnId", "name", "size", "price", "perScore", "q1", "q2", "q3"]) st.nb[k] = f.elements[k].value;
   return true;
 }
 document.addEventListener("toggle", (e) => {
@@ -565,8 +579,8 @@ document.addEventListener("submit", (e) => {
     e.preventDefault();
     const n = st.nb;
     if (!n.espnId) return toast("Pick a game first.", true);
-    act("board", { action: "create", espnId: n.espnId, size: Number(n.size), price: Number(n.price), perScore: Number(n.perScore), q1: Number(n.q1), q2: Number(n.q2), q3: Number(n.q3) }, "Board created")
-      .then(() => { st.nb = { ...st.nb, open: false, espnId: "" }; render(); })
+    act("board", { action: "create", espnId: n.espnId, name: n.name.trim(), size: Number(n.size), price: Number(n.price), perScore: Number(n.perScore), q1: Number(n.q1), q2: Number(n.q2), q3: Number(n.q3) }, "Board created")
+      .then(() => { st.nb = { ...st.nb, open: false, espnId: "", name: "" }; render(); })
       .catch(() => {});
     return;
   }

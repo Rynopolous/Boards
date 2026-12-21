@@ -3,7 +3,7 @@ import { q, tx } from "../../lib/db.mjs";
 import { drawNumbers, gameState } from "../../lib/game.mjs";
 import { housekeepAndNotify, publicOrder, squareLabel } from "../../lib/orders.mjs";
 import { boardView, gameView, loadCore } from "../../lib/snapshot.mjs";
-import { AFC, fetchGame, upcomingGames } from "../../lib/espn.mjs";
+import { edgeNames, fetchGame, gameTitle, isSuperBowl, topSideFor, upcomingGames } from "../../lib/espn.mjs";
 import { refreshTeams, syncGame } from "../../lib/autoscore.mjs";
 import { ADMINS, HOLD_HOURS, HttpError, cleanName, handle, json, readJson, siteUrl, venmoUsername } from "../../lib/util.mjs";
 
@@ -182,6 +182,12 @@ async function venmoAction(me, { paymentId, action, orderIds }) {
 async function boardAction(me, body) {
   const { boardId, action, hours, afc, nfc, force } = body;
   if (action === "create") return createBoard(me, body);
+  if (action === "rename") {
+    const name = cleanName(body.name);
+    if (!name) throw new HttpError(400, "Enter a name (up to 40 characters).");
+    await q(`UPDATE boards SET name = $2, custom_name = TRUE WHERE id = $1`, [boardId, name]);
+    return { ok: true };
+  }
   if (action === "hide" || action === "unhide") {
     await q(`UPDATE boards SET hidden = $2 WHERE id = $1`, [boardId, action === "hide"]);
     return { ok: true };
@@ -332,22 +338,23 @@ async function createBoard(me, body) {
   if (feed.state === "post") throw new HttpError(409, "That game is already over.");
 
   return tx(async (c) => {
+    const sb = isSuperBowl(feed.note);
     let game = (await c.query(`SELECT * FROM games WHERE espn_id = $1`, [feed.espnId])).rows[0];
     if (!game) {
       game = (await c.query(
-        `INSERT INTO games (name, espn_id, starts_at, top_side, auto_score) VALUES ($1,$2,$3,'away',TRUE) RETURNING *`,
-        [`${feed.away.abbr} @ ${feed.home.abbr}`, feed.espnId, feed.startsAt]
+        `INSERT INTO games (name, espn_id, starts_at, top_side, auto_score, note, venue) VALUES ($1,$2,$3,$4,TRUE,$5,$6) RETURNING *`,
+        [gameTitle(feed), feed.espnId, feed.startsAt, topSideFor(feed, sb), feed.note, feed.venue]
       )).rows[0];
     }
-    const topTeam = game.top_side === "home" ? feed.home : feed.away;
-    const sideTeam = game.top_side === "home" ? feed.away : feed.home;
+    const edges = edgeNames(feed, game.top_side, sb || game.id === 1);
     const count = (await c.query(`SELECT COUNT(*)::int AS n FROM boards WHERE game_id = $1`, [game.id])).rows[0].n;
     const nextId = (await c.query(`SELECT COALESCE(MAX(id), 0) + 1 AS id FROM boards`)).rows[0].id;
-    const name = `${game.name}${count ? ` #${count + 1}` : ""}`;
+    const typed = cleanName(body.name);
+    const name = typed || `${game.name}${count ? ` #${count + 1}` : ""}`;
     const b = (await c.query(
-      `INSERT INTO boards (id, name, status, price_cents, afc_team, nfc_team, game_id, size, per_score_cents, quarter_cents)
-       VALUES ($1,$2,'open',$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [nextId, name, priceCents, topTeam.name, sideTeam.name, game.id, size, perScoreCents, quarterCents]
+      `INSERT INTO boards (id, name, status, price_cents, afc_team, nfc_team, game_id, size, per_score_cents, quarter_cents, custom_name)
+       VALUES ($1,$2,'open',$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [nextId, name, priceCents, edges.top, edges.side, game.id, size, perScoreCents, quarterCents, !!typed]
     )).rows[0];
     const side = size === 25 ? 5 : 10;
     await c.query(
@@ -374,14 +381,16 @@ async function gameAction(me, { gameId, action, espnId }) {
       try { feed = await fetchGame(String(espnId || "")); } catch { throw new HttpError(502, "Couldn't look up that game. Try again in a minute."); }
       if (!feed.away || !feed.home) throw new HttpError(400, "Pick a game from the list.");
       // The Super Bowl board puts the AFC team across the top; other boards put the away team there.
-      const topSide = game.id === 1 && AFC.has(feed.home.abbr) && !AFC.has(feed.away.abbr) ? "home" : "away";
+      const other = (await q(`SELECT name FROM games WHERE espn_id = $1 AND id <> $2`, [feed.espnId, game.id]))[0];
+      if (other) throw new HttpError(409, `That game already has its own board(s) ("${other.name}"). Use those, or move them to Past boards first.`);
+      const topSide = topSideFor(feed, true);
       await q(`UPDATE games SET espn_id = $2, starts_at = $3, top_side = $4, auto_score = TRUE, sync_note = NULL WHERE id = $1`, [game.id, feed.espnId, feed.startsAt, topSide]);
       await refreshTeams({ ...game, top_side: topSide }, feed); // fills team names once they're known (not "TBD")
       await syncNow(game.id);
       return { ok: true };
     }
     case "sync":
-      if (!game.auto_score || !game.espn_id) throw new HttpError(409, "Auto scoring is off for this game.");
+      if (!game.espn_id) throw new HttpError(409, "This game isn't linked to the NFL schedule.");
       await syncNow(game.id);
       return { ok: true };
     default:
@@ -394,7 +403,7 @@ async function syncNow(gameId) {
   if (!game?.espn_id || !game.auto_score) return;
   try {
     const feed = await fetchGame(game.espn_id);
-    if (feed.state === "pre") { await q(`UPDATE games SET last_synced_at = NOW(), sync_note = NULL WHERE id = $1`, [game.id]); return; }
+    if (feed.state === "pre") { await refreshTeams(game, feed); await q(`UPDATE games SET last_synced_at = NOW(), sync_note = NULL WHERE id = $1`, [game.id]); return; }
     await syncGame(game, feed);
   } catch (e) {
     await q(`UPDATE games SET last_synced_at = NOW(), sync_note = $2 WHERE id = $1`, [game.id, `Couldn't reach the score feed (${String(e.message).slice(0, 80)})`]);

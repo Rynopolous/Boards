@@ -63,9 +63,14 @@ function render() {
   const q = state.quarter ?? Math.min(game.state.quarter, 4);
   const sb = b.gameId === 1;
   const kick = game.startsAt ? new Date(game.startsAt).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-  document.title = sb ? "Super Bowl Squares" : `${b.name} Squares`;
-  $("header.top h1").textContent = sb ? "🏈 Super Bowl Squares" : "🏈 Football Squares";
-  $("#subtitle").textContent = [`${money(b.priceCents)} a square`, sb ? null : `${b.teams.afc} at ${b.teams.nfc}`, kick || null, b.rules.perScoreCents > 0 ? "pays on every score change" : null].filter(Boolean).join(" · ");
+  const superBowl = sb || /super bowl/i.test(game.note || "");
+  document.title = superBowl ? "Super Bowl Squares" : `${b.name} Squares`;
+  $("header.top h1").textContent = superBowl ? "🏈 Super Bowl Squares" : "🏈 Football Squares";
+  // The game under the board's name: title, teams, kickoff, stadium.
+  const placeholder = (t) => ["AFC", "NFC", "TBD"].includes(t);
+  const teamsLine = placeholder(b.teams.afc) || placeholder(b.teams.nfc) ? "Teams TBD" : `${b.teams.afc} ${superBowl ? "vs" : "at"} ${b.teams.nfc}`;
+  const gameLine = [game.note && !b.name.includes(game.note) ? game.note : null, teamsLine, kick || null, game.venue || null].filter(Boolean).join(" · ");
+  $("#subtitle").textContent = [`${money(b.priceCents)} a square`, b.rules.perScoreCents > 0 ? "pays on every score change" : null].filter(Boolean).join(" · ");
   const r = b.rules;
   const qAmt = (i) => r.quarterCents[i] || 0;
   const mine = new Set(state.myOrders.filter((o) => o.boardId === b.id).flatMap((o) => o.squares));
@@ -99,7 +104,7 @@ function render() {
     ${myCard}
     ${gameCard}
     <div class="card">
-      <div class="spread"><h2 style="margin:0">${esc(b.name)}</h2><span class="small muted">${full}/${b.size} taken · ${b.counts.paid} paid</span></div>
+      <div class="spread"><div><h2 style="margin:0">${esc(b.name)}</h2>${gameLine ? `<div class="small muted">${esc(gameLine)}</div>` : ""}</div><span class="small muted">${full}/${b.size} taken · ${b.counts.paid} paid</span></div>
       ${quarterTabs(b, q)}
       ${gridHtml(b, { quarter: q, selected: state.selected, mine })}
       <div class="legend"><span class="l-open">Open</span><span class="l-sel">Your pick</span><span class="l-pend">Held, unpaid</span><span class="l-paid">Paid</span>${b.payouts.lines.length ? '<span class="l-win">Winner this quarter</span>' : ""}</div>
