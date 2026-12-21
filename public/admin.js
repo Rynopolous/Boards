@@ -300,7 +300,7 @@ function renderBoards() {
     const g = d.games.find((x) => x.id === b.gameId);
     const tbd = ["AFC", "NFC", "TBD"].includes(b.teams.afc);
     const meta = `${g && g.name !== b.name ? `${esc(g.name)} · ` : ""}${tbd ? "teams TBD · " : `${esc(b.teams.afc)} / ${esc(b.teams.nfc)} · `}${b.size} squares · ${money(b.priceCents)} each${g?.startsAt ? ` · ${esc(kickoff(g.startsAt))}` : ""}${g?.auto ? " · auto scoring" : ""}`;
-    const stText = { open: "Open to everyone", priority: `Waitlist only until ${b.priorityUntil ? when(b.priorityUntil) : ""}`, closed: "Not selling", locked: "Numbers drawn" }[b.status];
+    const stText = { open: "Open to everyone", priority: `Waitlist only until ${b.priorityUntil ? when(b.priorityUntil) : ""}`, closed: d.boards.some((x) => x.gameId === b.gameId && x.id < b.id && !x.hidden && ["open", "priority"].includes(x.status)) ? "Waiting for the board before it" : "Not selling", locked: "Numbers drawn" }[b.status];
     return `<div class="card">
       <div class="spread"><h2 style="margin:0">${esc(b.name)} <button class="btn ghost small" data-board="${b.id}" data-bact="rename" title="Rename">Rename</button></h2><span class="badge ${b.status}">${stText}</span></div>
       <p class="small muted" style="margin:2px 0">${meta}</p>
@@ -325,26 +325,34 @@ function renderBoards() {
 
 function renderWaitlist() {
   const d = st.data;
-  const b2 = d.boards.find((b) => b.id === 2);
-  const list = d.waitlist;
-  const rows = list.map((w) => {
-    const msg = `Hi ${w.firstName}! Board 2 for Super Bowl squares is open, and waitlist folks get first pick. Grab your square${w.squaresWanted > 1 ? "s" : ""} here: ${boardUrl(2, w.seller)}`;
-    return `<tr>
-      <td><strong>${esc(w.firstName)} ${esc(w.lastName)}</strong><div class="small muted">${phoneFmt(w.phone)} · via ${esc(adminName(w.seller))}</div></td>
-      <td class="num">${w.squaresWanted}</td>
-      <td><span class="badge ${w.status === "bought" ? "paid" : w.status === "notified" ? "open" : "pending"}">${w.status}</span></td>
-      <td class="num"><a class="btn ghost small" href="${smsLink(w.phone, msg)}" data-wait="${w.id}" data-wact="notified">Text</a>
-        <button class="btn danger small" data-wait="${w.id}" data-wact="remove">✕</button></td></tr>`;
-  }).join("");
-  const phones = list.filter((w) => w.status !== "bought").map((w) => phoneFmt(w.phone)).join(", ");
-  const total = list.reduce((s, w) => s + w.squaresWanted, 0);
-  return `
-    <div class="banner ${b2?.status === "closed" ? "info" : "good"} small">Board 2 is <strong>${b2?.status === "closed" ? "not open yet" : b2?.status === "priority" ? "open to the waitlist" : "open"}</strong>. Open it on the Boards tab (pick "Open to waitlist first"), then text everyone here.</div>
-    <div class="card">
-      <div class="spread"><h2 style="margin:0">Waitlist (${list.length} people, ${total} squares)</h2>
+  // One section per board that has a waitlist or is waiting to open.
+  const boards = d.boards.filter((b) => !b.hidden && (b.status === "closed" || b.status === "priority" || d.waitlist.some((w) => w.boardId === b.id)));
+  if (!boards.length) return `<div class="card"><p class="muted small">No boards are waiting to open and nobody is on a waitlist. When you start a second board for a game, it waits until the first fills, and people can join its waitlist.</p></div>`;
+  return boards.map((b) => {
+    const list = d.waitlist.filter((w) => w.boardId === b.id);
+    const prev = [...d.boards].reverse().find((x) => x.gameId === b.gameId && x.id < b.id && !x.hidden && ["open", "priority"].includes(x.status));
+    const rows = list.map((w) => {
+      const msg = `Hi ${w.firstName}! ${b.name} squares are open, and waitlist folks get first pick. Grab your square${w.squaresWanted > 1 ? "s" : ""} here: ${boardUrl(b.id, w.seller)}`;
+      return `<tr>
+        <td><strong>${esc(w.firstName)} ${esc(w.lastName)}</strong><div class="small muted">${phoneFmt(w.phone)} · via ${esc(adminName(w.seller))}</div></td>
+        <td class="num">${w.squaresWanted}</td>
+        <td><span class="badge ${w.status === "bought" ? "paid" : w.status === "notified" ? "open" : "pending"}">${w.status}</span></td>
+        <td class="num">${b.status !== "closed" ? `<a class="btn ghost small" href="${smsLink(w.phone, msg)}" data-wait="${w.id}" data-wact="notified">Text</a>` : ""}
+          <button class="btn danger small" data-wait="${w.id}" data-wact="remove">✕</button></td></tr>`;
+    }).join("");
+    const phones = list.filter((w) => w.status !== "bought").map((w) => phoneFmt(w.phone)).join(", ");
+    const total = list.reduce((s, w) => s + w.squaresWanted, 0);
+    const status = b.status === "closed"
+      ? `<strong>not open yet</strong>${prev ? `. It opens by itself when ${esc(prev.name)} fills (or you stop its sales), waitlist first` : ". Open it on the Boards tab"}.`
+      : b.status === "priority" ? `<strong>open to the waitlist</strong> until ${when(b.priorityUntil)}, then to everyone. Text everyone below.`
+      : `<strong>open to everyone</strong>.`;
+    return `<div class="card">
+      <div class="spread"><h2 style="margin:0">${esc(b.name)} waitlist <span class="small muted">(${list.length} people, ${total} squares)</span></h2>
       ${phones ? `<button class="btn ghost small" data-copy="${esc(phones)}">Copy all numbers</button>` : ""}</div>
+      <p class="small">${esc(b.name)} is ${status}</p>
       ${list.length ? `<table><thead><tr><th>Who</th><th class="num">Wants</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="muted small">Nobody yet.</p>`}
     </div>`;
+  }).join("");
 }
 
 function renderGame() {
@@ -579,8 +587,9 @@ document.addEventListener("submit", (e) => {
     e.preventDefault();
     const n = st.nb;
     if (!n.espnId) return toast("Pick a game first.", true);
-    act("board", { action: "create", espnId: n.espnId, name: n.name.trim(), size: Number(n.size), price: Number(n.price), perScore: Number(n.perScore), q1: Number(n.q1), q2: Number(n.q2), q3: Number(n.q3) }, "Board created")
-      .then(() => { st.nb = { ...st.nb, open: false, espnId: "", name: "" }; render(); })
+    act("board", { action: "create", espnId: n.espnId, name: n.name.trim(), size: Number(n.size), price: Number(n.price), perScore: Number(n.perScore), q1: Number(n.q1), q2: Number(n.q2), q3: Number(n.q3) })
+      .then((r) => {
+        toast(r?.waitingFor ? `Board created. It waits until ${r.waitingFor} fills; people can join its waitlist.` : "Board created"); st.nb = { ...st.nb, open: false, espnId: "", name: "" }; render(); })
       .catch(() => {});
     return;
   }

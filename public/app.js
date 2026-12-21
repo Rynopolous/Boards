@@ -62,6 +62,10 @@ function render() {
   const game = state.data.games[b.gameId] ?? { state: { started: false, finished: false, quarter: 1, afc: 0, nfc: 0 }, events: [] };
   const q = state.quarter ?? Math.min(game.state.quarter, 4);
   const sb = b.gameId === 1;
+  // Boards for the same game sell one at a time.
+  const sameGame = state.data.boards.filter((x) => x.gameId === b.gameId);
+  const nextWaiting = sameGame.find((x) => x.id > b.id && x.status === "closed");
+  const prevSelling = [...sameGame].reverse().find((x) => x.id < b.id && ["open", "priority"].includes(x.status));
   const kick = game.startsAt ? new Date(game.startsAt).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
   const superBowl = sb || /super bowl/i.test(game.note || "");
   document.title = superBowl ? "Super Bowl Squares" : `${b.name} Squares`;
@@ -81,9 +85,9 @@ function render() {
 
   const selling = ["open", "priority"].includes(b.status);
   let banner = "";
-  if (b.status === "open") banner = b.counts.open ? `<div class="banner good"><strong>${b.counts.open} of ${b.size} squares left</strong> on ${esc(b.name)}. Tap the squares you want.</div>` : `<div class="banner warn"><strong>${esc(b.name)} is full.</strong> ${b.id === 1 && sb ? "Join the Board 2 waitlist below." : ""}</div>`;
+  if (b.status === "open") banner = b.counts.open ? `<div class="banner good"><strong>${b.counts.open} of ${b.size} squares left</strong> on ${esc(b.name)}. Tap the squares you want.</div>` : `<div class="banner warn"><strong>${esc(b.name)} is full.</strong> ${nextWaiting ? `Join the ${esc(nextWaiting.name)} waitlist below.` : ""}</div>`;
   if (b.status === "priority") banner = `<div class="banner warn"><strong>${esc(b.name)} is open to the waitlist first</strong>, until ${when(b.priorityUntil)}. Use the phone number you joined with.</div>`;
-  if (b.status === "closed") banner = `<div class="banner info"><strong>${esc(b.name)} isn't open yet.</strong> ${sb && b.id === 2 ? "It opens once Board 1 is full. Join the waitlist for first pick." : "Check back soon."}</div>`;
+  if (b.status === "closed") banner = `<div class="banner info"><strong>${esc(b.name)} isn't open yet.</strong> ${prevSelling ? `It opens once ${esc(prevSelling.name)} is full. Join the waitlist below for first pick.` : "Check back soon."}</div>`;
   if (b.status === "locked") banner = `<div class="banner info"><strong>Numbers are drawn.</strong> ${game.state.started ? "" : "Good luck!"} Tap ${b.numbers ? "Q1–Q4 to see each quarter's numbers" : ""}.</div>`;
 
   const mineOrders = state.myOrders.filter((o) => o.boardId === b.id);
@@ -93,9 +97,9 @@ function render() {
 
   const gameCard = game.state.started ? `<div class="card"><h2>Live</h2>${scoreHtml(b, game)}<h3>Payouts on ${esc(b.name)}</h3>${payoutRows(b, game)}</div>` : "";
 
-  const b2 = state.data.boards.find((x) => x.id === 2);
-  const waitCard = sb && ((b.id === 2 && b.status === "closed") || (b.id === 1 && b2?.status === "closed"))
-    ? `<div class="card spread"><div><strong>Want a square on Board 2?</strong><div class="small muted">Get a text when it opens, plus first pick.</div></div><button class="btn ghost" id="joinWait">Join waitlist</button></div>` : "";
+  const waitFor = b.status === "closed" ? b : nextWaiting;
+  const waitCard = waitFor
+    ? `<div class="card spread"><div><strong>Want a square on ${esc(waitFor.name)}?</strong><div class="small muted">${waitFor.id === b.id ? "It isn't open yet." : `It opens once ${esc(b.name)} is full.`} The waitlist gets first pick.</div></div><button class="btn ghost" data-joinwait="${waitFor.id}">Join waitlist</button></div>` : "";
 
   const full = b.counts.paid + b.counts.pending;
   $("#main").innerHTML = `
@@ -156,7 +160,8 @@ document.addEventListener("click", (e) => {
   if (tab) { state.boardId = Number(tab.dataset.board); state.selected.clear(); state.quarter = null; render(); return; }
   const qb = e.target.closest("[data-q]");
   if (qb) { state.quarter = Number(qb.dataset.q); render(); return; }
-  if (e.target.closest("#joinWait")) { openWaitlist(); return; }
+  const jw = e.target.closest("[data-joinwait]");
+  if (jw) { openWaitlist(Number(jw.dataset.joinwait)); return; }
   if (e.target.closest("[data-close]")) { e.target.closest("dialog").close(); return; }
   const cell = e.target.closest(".sq");
   if (cell && state.data) {
@@ -246,8 +251,13 @@ $("#checkoutForm").addEventListener("submit", async (e) => {
 });
 
 // ---------------- waitlist ----------------
-function openWaitlist() {
+function openWaitlist(boardId) {
   const me = store.me;
+  state.waitBoard = boardId;
+  const wb = state.data?.boards.find((x) => x.id === boardId);
+  const prev = wb && [...state.data.boards].reverse().find((x) => x.gameId === wb.gameId && x.id < wb.id && ["open", "priority"].includes(x.status));
+  $("#wTitle").textContent = `${wb?.name ?? "Board"} waitlist`;
+  $("#wText").textContent = `${wb?.name ?? "This board"} opens ${prev ? `once ${prev.name} is full` : "soon"}. People on the waitlist get first pick before it opens to everyone.`;
   const f = $("#waitlistForm");
   f.firstName.value ||= me.firstName || "";
   f.lastName.value ||= me.lastName || "";
@@ -258,12 +268,13 @@ function openWaitlist() {
 $("#waitlistForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
-  const body = { firstName: f.firstName.value.trim(), lastName: f.lastName.value.trim(), phone: f.phone.value.trim(), squaresWanted: Number(f.squaresWanted.value), seller };
+  const body = { firstName: f.firstName.value.trim(), lastName: f.lastName.value.trim(), phone: f.phone.value.trim(), squaresWanted: Number(f.squaresWanted.value), seller, boardId: state.waitBoard };
   try {
     const r = await api("/api/waitlist", { method: "POST", body });
     store.me = { firstName: body.firstName, lastName: body.lastName, phone: body.phone };
     $("#waitlistDlg").close();
-    toast(r.updated ? "Updated your waitlist spot." : "You're on the Board 2 waitlist. We'll text you when it opens.");
+    const wb = state.data?.boards.find((x) => x.id === state.waitBoard);
+    toast(r.updated ? "Updated your waitlist spot." : `You're on the ${wb?.name ?? ""} waitlist. You get first pick when it opens.`);
   } catch (err) {
     $("#wErr").textContent = err.message;
   }
@@ -310,11 +321,15 @@ async function showOrder(code) {
       ${body}
       <p class="small muted">Bookmark this page to check your status. Ordered ${when(order.createdAt)}.</p>
     </div>
-    <div class="card spread" id="w2" ${order.boardId !== 1 ? 'style="display:none"' : ""}>
-      <div><strong>Want a square on Board 2 too?</strong><div class="small muted">Get a text when it opens, plus first pick.</div></div>
-      <button class="btn ghost" id="joinWait">Join waitlist</button>
-    </div>
+    <div id="w2"></div>
     <p><a class="btn ghost" href="/?board=${order.boardId}">← Back to the board</a></p>`;
+  // Offer the waitlist for the next board of the same game, if one is waiting to open.
+  api("/api/boards").then((d) => {
+    state.data = d;
+    const ob = d.boards.find((x) => x.id === order.boardId);
+    const nw = ob && d.boards.find((x) => x.gameId === ob.gameId && x.id > ob.id && x.status === "closed");
+    if (nw && $("#w2")) $("#w2").outerHTML = `<div class="card spread"><div><strong>Want a square on ${esc(nw.name)} too?</strong><div class="small muted">It opens once ${esc(ob.name)} is full. The waitlist gets first pick.</div></div><button class="btn ghost" data-joinwait="${nw.id}">Join waitlist</button></div>`;
+  }).catch(() => {});
   if (order.status === "pending") setTimeout(() => document.visibilityState === "visible" ? showOrder(code) : setTimeout(() => showOrder(code), 15000), 15000);
 }
 

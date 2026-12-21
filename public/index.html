@@ -60,8 +60,8 @@
   <dialog id="waitlistDlg">
     <form class="dbody" id="waitlistForm" method="dialog" novalidate>
       <button class="x" type="button" data-close aria-label="Close">×</button>
-      <h2>Board 2 waitlist</h2>
-      <p class="muted small">Board 2 opens once Board 1 is full. People on the waitlist get a text and first pick before it opens to everyone.</p>
+      <h2 id="wTitle">Waitlist</h2>
+      <p class="muted small" id="wText">People on the waitlist get first pick before the board opens to everyone.</p>
       <div class="two">
         <div><label for="wfn">First name</label><input id="wfn" name="firstName" type="text" autocomplete="given-name" required maxlength="40"></div>
         <div><label for="wln">Last name</label><input id="wln" name="lastName" type="text" autocomplete="family-name" required maxlength="40"></div>

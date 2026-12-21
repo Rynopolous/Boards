@@ -1,4 +1,5 @@
 import { tx } from "../../lib/db.mjs";
+import { openNextBoard, openedMessage } from "../../lib/queue.mjs";
 import { notifyAdmins } from "../../lib/notify.mjs";
 import { housekeepAndNotify, publicOrder, squareLabel } from "../../lib/orders.mjs";
 import {
@@ -35,7 +36,7 @@ export default handle(async (req, context) => {
     if (board.status === "closed") throw new HttpError(409, `${board.name} isn't open yet. Join the waitlist and we'll text you.`);
     if (board.status === "locked") throw new HttpError(409, `${board.name} is closed. The numbers have been drawn.`);
     if (board.status === "priority") {
-      const onList = await c.query(`SELECT 1 FROM waitlist WHERE phone = $1 AND status <> 'removed'`, [phone]);
+      const onList = await c.query(`SELECT 1 FROM waitlist WHERE board_id = $2 AND phone = $1 AND status <> 'removed'`, [phone, boardId]);
       if (!onList.rowCount)
         throw new HttpError(409, `${board.name} is open to the waitlist first. It opens to everyone soon.`);
     }
@@ -73,7 +74,7 @@ export default handle(async (req, context) => {
     }
 
     if (board.status === "priority") {
-      await c.query(`UPDATE waitlist SET status = 'bought' WHERE phone = $1 AND status <> 'removed'`, [phone]);
+      await c.query(`UPDATE waitlist SET status = 'bought' WHERE board_id = $2 AND phone = $1 AND status <> 'removed'`, [phone, boardId]);
     }
 
     const open = (await c.query(`SELECT COUNT(*)::int AS n FROM squares WHERE board_id = $1 AND order_id IS NULL`, [boardId])).rows[0].n;
@@ -82,10 +83,11 @@ export default handle(async (req, context) => {
       await c.query(`UPDATE boards SET full_notified = TRUE WHERE id = $1`, [boardId]);
       justFilled = true;
     }
-    return { order, board, justFilled, open };
+    const opened = open === 0 ? await openNextBoard(c, board) : null;
+    return { order, board, justFilled, open, opened };
   });
 
-  const { order, board, justFilled, open } = result;
+  const { order, board, justFilled, open, opened } = result;
   const url = `${siteUrl(context)}/admin.html`;
   const how = order.method === "venmo" ? `Venmo to ${ADMINS[order.seller].name}` : `cash to ${ADMINS[order.seller].name}`;
   const sends = [
@@ -98,6 +100,8 @@ export default handle(async (req, context) => {
   if (justFilled) {
     sends.push(notifyAdmins(`${board.name} is full!`, `Every square on ${board.name} is taken. Collect any unpaid squares.`, { url, tags: "tada" }));
   }
+  const om = openedMessage(opened);
+  if (om) sends.push(notifyAdmins(om.title, om.body, { url: `${url}#waitlist`, tags: "rotating_light" }));
   context.waitUntil ? context.waitUntil(Promise.all(sends)) : await Promise.all(sends);
 
   return json({ order: publicOrder(order) }, 201);

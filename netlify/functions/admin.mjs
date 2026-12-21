@@ -5,6 +5,8 @@ import { housekeepAndNotify, publicOrder, squareLabel } from "../../lib/orders.m
 import { boardView, gameView, loadCore } from "../../lib/snapshot.mjs";
 import { edgeNames, fetchGame, gameTitle, isSuperBowl, topSideFor, upcomingGames } from "../../lib/espn.mjs";
 import { refreshTeams, syncGame } from "../../lib/autoscore.mjs";
+import { earlierSelling, openNextBoard, openedMessage } from "../../lib/queue.mjs";
+import { notifyAdmins } from "../../lib/notify.mjs";
 import { ADMINS, HOLD_HOURS, HttpError, cleanName, handle, json, readJson, siteUrl, venmoUsername } from "../../lib/util.mjs";
 
 export default handle(async (req, context) => {
@@ -67,7 +69,7 @@ async function adminState(context, me) {
     games: games.map((g) => gameView(events, g)),
     orders: orders.map(fullOrder),
     closedOrders: recent.map(fullOrder),
-    waitlist: waitlist.map((w) => ({ id: w.id, firstName: w.first_name, lastName: w.last_name, phone: w.phone, squaresWanted: w.squares_wanted, seller: w.seller, status: w.status, createdAt: w.created_at, notifiedAt: w.notified_at })),
+    waitlist: waitlist.map((w) => ({ id: w.id, boardId: w.board_id, firstName: w.first_name, lastName: w.last_name, phone: w.phone, squaresWanted: w.squares_wanted, seller: w.seller, status: w.status, createdAt: w.created_at, notifiedAt: w.notified_at })),
     venmo: venmo.map((v) => ({ id: v.id, admin: v.admin, receivedAt: v.received_at, payerName: v.payer_name, amountCents: v.amount_cents, subject: v.subject, status: v.status, issue: v.issue, matchedOrderIds: v.matched_order_ids, suggestedOrderId: v.suggested_order_id, matchedBy: v.matched_by })),
     payoutsSent: sent.map((s) => ({ boardId: s.board_id, eventId: s.event_id, sentAt: s.sent_at, sentBy: s.sent_by })),
   };
@@ -189,7 +191,11 @@ async function boardAction(me, body) {
     return { ok: true };
   }
   if (action === "hide" || action === "unhide") {
-    await q(`UPDATE boards SET hidden = $2 WHERE id = $1`, [boardId, action === "hide"]);
+    const r = await tx(async (c) => {
+      const b = (await c.query(`UPDATE boards SET hidden = $2 WHERE id = $1 RETURNING *`, [boardId, action === "hide"])).rows[0];
+      return action === "hide" && b ? openNextBoard(c, b) : null;
+    });
+    await tellOpened(r);
     return { ok: true };
   }
   if (action === "teams") {
@@ -211,9 +217,12 @@ async function boardAction(me, body) {
       case "open":
         await c.query(`UPDATE boards SET status = 'open', priority_until = NULL WHERE id = $1`, [b.id]);
         return { ok: true };
-      case "close":
+      case "close": {
         await c.query(`UPDATE boards SET status = 'closed', priority_until = NULL WHERE id = $1`, [b.id]);
+        const r = await openNextBoard(c, b);
+        await tellOpened(r);
         return { ok: true };
+      }
       case "draw": {
         if (b.numbers) throw new HttpError(409, `${b.name}'s numbers were already drawn.`);
         const counts = (await c.query(
@@ -228,6 +237,7 @@ async function boardAction(me, body) {
           `UPDATE boards SET numbers = $2, numbers_drawn_at = NOW(), numbers_drawn_by = $3, status = 'locked', priority_until = NULL WHERE id = $1`,
           [b.id, JSON.stringify(drawNumbers()), me]
         );
+        await tellOpened(await openNextBoard(c, b));
         return { ok: true };
       }
       default:
@@ -350,19 +360,25 @@ async function createBoard(me, body) {
     const count = (await c.query(`SELECT COUNT(*)::int AS n FROM boards WHERE game_id = $1`, [game.id])).rows[0].n;
     const nextId = (await c.query(`SELECT COALESCE(MAX(id), 0) + 1 AS id FROM boards`)).rows[0].id;
     const typed = cleanName(body.name);
+    const waitFor = await earlierSelling(c, game.id);
     const name = typed || `${game.name}${count ? ` #${count + 1}` : ""}`;
     const b = (await c.query(
       `INSERT INTO boards (id, name, status, price_cents, afc_team, nfc_team, game_id, size, per_score_cents, quarter_cents, custom_name)
-       VALUES ($1,$2,'open',$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [nextId, name, priceCents, edges.top, edges.side, game.id, size, perScoreCents, quarterCents, !!typed]
+       VALUES ($1,$2,$11,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [nextId, name, priceCents, edges.top, edges.side, game.id, size, perScoreCents, quarterCents, !!typed, waitFor ? "closed" : "open"]
     )).rows[0];
     const side = size === 25 ? 5 : 10;
     await c.query(
       `INSERT INTO squares (board_id, idx) SELECT $1, r * 10 + col FROM generate_series(0, $2 - 1) AS r, generate_series(0, $2 - 1) AS col`,
       [b.id, side]
     );
-    return { ok: true, boardId: b.id };
+    return { ok: true, boardId: b.id, waitingFor: waitFor?.name ?? null };
   });
+}
+
+async function tellOpened(r) {
+  const m = openedMessage(r);
+  if (m) await notifyAdmins(m.title, m.body, { tags: "rotating_light" });
 }
 
 /** Per-game settings: auto scoring on/off, link to an ESPN game, sync now. */

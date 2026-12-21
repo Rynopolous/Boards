@@ -11,19 +11,23 @@ export default handle(async (req, context) => {
   const seller = ADMINS[body.seller] ? body.seller : "ryan";
   if (!firstName || !lastName) throw new HttpError(400, "Enter your first and last name.");
   if (!phone) throw new HttpError(400, "Enter a 10-digit US phone number.");
+  const board = (await q(`SELECT * FROM boards WHERE id = $1 AND NOT hidden`, [Number(body.boardId) || 2]))[0];
+  if (!board) throw new HttpError(404, "That board doesn't exist.");
+  if (board.status === "open") throw new HttpError(409, `${board.name} is open now. Pick your squares on its tab.`);
+  if (board.status === "locked") throw new HttpError(409, `${board.name} is closed.`);
 
-  const existing = await q(`SELECT id FROM waitlist WHERE phone = $1 AND status <> 'removed'`, [phone]);
+  const existing = await q(`SELECT id FROM waitlist WHERE board_id = $1 AND phone = $2 AND status <> 'removed'`, [board.id, phone]);
   if (existing.length) {
     await q(`UPDATE waitlist SET squares_wanted = $2, first_name = $3, last_name = $4 WHERE id = $1`, [existing[0].id, wanted, firstName, lastName]);
     return json({ ok: true, updated: true });
   }
   await q(
-    `INSERT INTO waitlist (first_name, last_name, phone, squares_wanted, seller) VALUES ($1,$2,$3,$4,$5)`,
-    [firstName, lastName, phone, wanted, seller]
+    `INSERT INTO waitlist (board_id, first_name, last_name, phone, squares_wanted, seller) VALUES ($1,$2,$3,$4,$5,$6)`,
+    [board.id, firstName, lastName, phone, wanted, seller]
   );
   const send = notifyAdmins(
-    `Board 2 waitlist: ${firstName} ${lastName[0]}.`,
-    `${firstName} ${lastName} ${formatPhone(phone)} wants ${wanted} square(s) on Board 2.`,
+    `${board.name} waitlist: ${firstName} ${lastName[0]}.`,
+    `${firstName} ${lastName} ${formatPhone(phone)} wants ${wanted} square(s) on ${board.name}.`,
     { url: `${siteUrl(context)}/admin.html#waitlist`, tags: "clipboard" }
   );
   context.waitUntil ? context.waitUntil(send) : await send;
