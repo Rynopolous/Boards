@@ -76,6 +76,7 @@ function render() {
   const full = b.counts.paid + b.counts.pending;
   $("#main").innerHTML = `
     ${banner}
+    <p class="small" style="margin:-4px 0 10px"><a href="#how">How it works &amp; payouts ↓</a></p>
     ${myCard}
     ${gameCard}
     <div class="card">
@@ -85,18 +86,29 @@ function render() {
       <div class="legend"><span class="l-open">Open</span><span class="l-sel">Your pick</span><span class="l-pend">Held, unpaid</span><span class="l-paid">Paid</span>${b.payouts.lines.length ? '<span class="l-win">Winner this quarter</span>' : ""}</div>
     </div>
     ${waitCard}
-    <div class="card">
-      <details ${game.state.started ? "" : ""}><summary>How it pays</summary>
-        <ul class="small">
-          <li>${money(b.priceCents)} a square. 100 squares per board.</li>
-          <li>Numbers are drawn at random once the board is full, and <strong>everyone gets new numbers each quarter</strong>.</li>
-          <li><strong>Every score change pays $100</strong>, including 0-0 at kickoff and every extra point or 2-point conversion. Scores taken back by replay or penalty don't count.</li>
-          <li>End of Q1 pays <strong>$1,500</strong>, halftime <strong>$2,000</strong>, end of Q3 <strong>$1,500</strong>. The final score gets <strong>everything left</strong>.</li>
-          <li>Overtime scores use Q4 numbers, and the final is the score after overtime.</li>
-          <li>If a board doesn't fill, every payout shrinks to match (70 squares sold = 70%). If an unsold square hits, that money goes to the final.</li>
-          <li>Columns are ${esc(b.teams.afc)} (last digit of their score), rows are ${esc(b.teams.nfc)}.</li>
-        </ul>
-      </details>
+    <div class="card" id="how">
+      <h2>How it works</h2>
+      <ol class="small">
+        <li>Tap the open squares you want, then enter your name and mobile number. ${money(b.priceCents)} a square.</li>
+        <li>Pay by Venmo (leave the note as is) or cash to ${esc(SELLERS[seller])}.</li>
+        <li>Your squares are held for 48 hours. If they aren't paid by then, they go back on the board.</li>
+        <li><strong>Save the link to your order page.</strong> That's where you check your squares and payment. We don't send texts.</li>
+        <li>Once the board is full, numbers are drawn at random. <strong>Everyone gets new numbers each quarter.</strong> Columns are ${esc(b.teams.afc)}, rows are ${esc(b.teams.nfc)}: match the last digit of each team's score.</li>
+        <li>Only first names show on the board.</li>
+      </ol>
+      <h2>Payouts</h2>
+      <table class="small">
+        <tr><td>Every score change</td><td><strong>$100</strong></td></tr>
+        <tr><td>End of Q1</td><td><strong>$1,500</strong></td></tr>
+        <tr><td>Halftime</td><td><strong>$2,000</strong></td></tr>
+        <tr><td>End of Q3</td><td><strong>$1,500</strong></td></tr>
+        <tr><td>Final score</td><td><strong>Everything left</strong> in the pot</td></tr>
+      </table>
+      <ul class="small">
+        <li>Score changes include 0-0 at kickoff, and every extra point or 2-point conversion counts on its own. Scores taken back by replay or penalty don't count.</li>
+        <li>Overtime scores use Q4 numbers, and the final is the score after overtime.</li>
+        <li>Amounts above are for a full board. If a board doesn't fill, every payout shrinks to match (70 squares sold = 70%). If an unsold square hits, that money goes to the final.</li>
+      </ul>
     </div>
     <p class="small muted" style="text-align:center">Questions? Contact ${SELLERS[seller]}.</p>`;
   renderBar();
@@ -234,6 +246,7 @@ async function showOrder(code) {
   } else {
     body = `<div class="banner bad"><strong>This hold has ended.</strong><br>${squares} went back on the board because they weren't paid in time. If you already paid, contact ${esc(order.sellerName)}.</div>`;
   }
+  body += `<p class="small"><strong>Save this page.</strong> Bookmark it or keep the link. It's where you check your squares and payment, and we don't send texts.</p>`;
   $("#main").innerHTML = `
     <div class="card">
       <div class="spread"><h2 style="margin:0">Order <span class="big-code">${esc(order.code)}</span></h2>
