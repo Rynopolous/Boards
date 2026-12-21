@@ -96,7 +96,8 @@ function filterToggle() {
 }
 
 function orderCard(o) {
-  const reminder = `Hi ${o.firstName}, just a reminder your Super Bowl square${o.squares.length > 1 ? "s" : ""} (${o.squareLabels.join(", ")}, Board ${o.boardId}) ${o.method === "venmo" ? `still need payment: ${money(o.amountCents)} on Venmo. Pay here: ${orderUrl(o)}` : `are waiting on ${money(o.amountCents)} cash to ${o.sellerName}.`} The hold ends ${when(o.expiresAt)}.`;
+  const ob = st.data.boards.find((b) => b.id === o.boardId);
+  const reminder = `Hi ${o.firstName}, just a reminder your football square${o.squares.length > 1 ? "s" : ""} (${o.squareLabels.join(", ")}, ${ob?.name ?? `Board ${o.boardId}`}) ${o.method === "venmo" ? `still need payment: ${money(o.amountCents)} on Venmo. Pay here: ${orderUrl(o)}` : `are waiting on ${money(o.amountCents)} cash to ${o.sellerName}.`} The hold ends ${when(o.expiresAt)}.`;
   const soon = new Date(o.expiresAt) - Date.now() < 12 * 36e5;
   return `<div class="card">
     <div class="spread"><strong>${esc(o.firstName)} ${esc(o.lastName)}</strong>${splitTag(o)}
@@ -311,7 +312,7 @@ function renderBoards() {
       ${gridHtml(b, { quarter: q, admin: true })}
       <p class="small" style="margin-top:8px"><button class="btn ghost small" data-board="${b.id}" data-bact="hide">Move to past boards</button> <span class="muted">Takes it off the public page and saves it under Past boards (admins only). Nothing is deleted.</span></p>
     </div>`;
-  }).join("") + pastBoards(hidden) + `
+  }).join("") + pastBoards(hidden) + (!visible.some((b) => b.gameId === 1) ? "" : `
     <div class="card">
       <h2>Super Bowl teams</h2>
       <p class="small muted">Fill in after the conference championships, or link the Super Bowl on the Game day tab and the teams fill in for you. Columns are AFC, rows are NFC, on both boards.</p>
@@ -320,7 +321,7 @@ function renderBoards() {
         <div><label for="tnfc">NFC team</label><input id="tnfc" name="nfc" type="text" value="${esc(teams.nfc === "NFC" ? "" : teams.nfc)}" placeholder="NFC"></div>
         <button class="btn small" type="submit">Save teams</button>
       </form>
-    </div>`;
+    </div>`);
 }
 
 function renderWaitlist() {

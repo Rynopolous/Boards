@@ -68,8 +68,7 @@ function render() {
   const prevSelling = [...sameGame].reverse().find((x) => x.id < b.id && ["open", "priority"].includes(x.status));
   const kick = game.startsAt ? new Date(game.startsAt).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
   const superBowl = sb || /super bowl/i.test(game.note || "");
-  document.title = superBowl ? "Super Bowl Squares" : `${b.name} Squares`;
-  $("header.top h1").textContent = superBowl ? "🏈 Super Bowl Squares" : "🏈 Football Squares";
+  document.title = `${b.name} · Football Squares`;
   // The game under the board's name: title, teams, kickoff, stadium.
   const placeholder = (t) => ["AFC", "NFC", "TBD"].includes(t);
   const teamsLine = placeholder(b.teams.afc) || placeholder(b.teams.nfc) ? "Teams TBD" : `${b.teams.afc} ${superBowl ? "vs" : "at"} ${b.teams.nfc}`;
