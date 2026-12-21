@@ -144,9 +144,9 @@ function renderBoards() {
   const teams = d.boards[0].teams;
   return d.boards.map((b) => {
     const q = st.quarter[b.id] ?? 1;
-    const links = Object.keys(d.admins).map((a) => {
+    const links = [d.me].filter((a) => d.admins[a]).map((a) => {
       const url = boardUrl(b.id, a);
-      return `<div class="spread small"><span>${esc(adminName(a))}'s link: <code>${esc(url)}</code></span>
+      return `<div class="spread small"><span>Your link: <code>${esc(url)}</code></span>
         <button class="btn ghost small" data-copy="${esc(url)}">Copy</button></div>`;
     }).join("");
     const actions = b.status === "locked" ? `<p class="small muted">Numbers drawn ${when(b.numbersDrawnAt)}. Sales are closed.</p>` : `
@@ -161,7 +161,7 @@ function renderBoards() {
       <div class="spread"><h2 style="margin:0">${esc(b.name)}</h2><span class="badge ${b.status}">${stText}</span></div>
       <p class="small">${b.counts.paid} paid · ${b.counts.pending} unpaid · ${b.counts.open} open · collected ${money(b.counts.paid * b.priceCents)}</p>
       ${actions}
-      <h3>Links to text out</h3>${links}
+      <h3>Your link to text out</h3>${links}
       ${quarterTabs(b, q).replaceAll("data-q=", `data-bq="${b.id}" data-q=`)}
       ${gridHtml(b, { quarter: q, admin: true })}
     </div>`;
