@@ -8,7 +8,29 @@ const TABS = [
   ["game", "Game day"],
   ["paid", "Paid & totals"],
 ];
-const st = { data: null, tab: (location.hash.slice(1) || "todo"), filter: localStorage.getItem("sb_filter") || "all", quarter: {}, search: "" };
+const st = {
+  data: null, tab: (location.hash.slice(1) || "todo"), filter: localStorage.getItem("sb_filter") || "all", quarter: {}, search: "",
+  schedule: null, scheduleErr: "", gameId: null,
+  nb: { open: false, espnId: "", size: "25", price: "20", perScore: "0", q1: "20", q2: "30", q3: "20" }, // new-board form, kept across refreshes
+};
+
+/** Upcoming NFL games for the dropdowns, loaded once. */
+async function loadSchedule() {
+  if (st.schedule || st.scheduleLoading) return;
+  st.scheduleLoading = true;
+  try { st.schedule = (await api("/api/admin/games")).games; st.scheduleErr = ""; }
+  catch (e) { st.scheduleErr = e.message; }
+  st.scheduleLoading = false;
+  render();
+}
+const kickoff = (iso) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+function scheduleOptions(selected) {
+  if (st.scheduleErr) return `<option value="">${esc(st.scheduleErr)}</option>`;
+  if (!st.schedule) return `<option value="">Loading the NFL schedule…</option>`;
+  if (!st.schedule.length) return `<option value="">No upcoming games found</option>`;
+  return `<option value="">Pick a game…</option>` + st.schedule.map((g) =>
+    `<option value="${g.espnId}" ${g.espnId === selected ? "selected" : ""}>${esc(g.name)} · ${esc(kickoff(g.startsAt))}${g.note ? ` · ${esc(g.note)}` : ""}${g.state === "in" ? " · LIVE" : ""}</option>`).join("");
+}
 
 function smsLink(phone, body) {
   return `sms:+1${phone}?&body=${encodeURIComponent(body)}`;
@@ -144,10 +166,42 @@ function splitTag(o) {
   return o.coNames?.length ? `<div class="small muted">split with ${o.coNames.map(esc).join(", ")}</div>` : "";
 }
 
+function newBoardCard() {
+  const n = st.nb;
+  if (n.open) loadSchedule();
+  const size = Number(n.size) || 25, price = Number(n.price) || 0;
+  const pot = size * price;
+  const pc = [n.q1, n.q2, n.q3].map((x) => Number(x) || 0);
+  const amt = pc.map((x) => (pot * x) / 100);
+  const fin = pot - amt.reduce((s, x) => s + x, 0);
+  const per = Number(n.perScore) || 0;
+  const $$$ = (x) => money(Math.round(x * 100));
+  return `<div class="card"><details id="nbDetails" ${n.open ? "open" : ""}><summary><strong>+ Start a new board</strong> <span class="small muted">for an upcoming NFL game</span></summary>
+    <form id="newBoardForm" autocomplete="off">
+      <label for="nbGame">Game</label><select id="nbGame" name="espnId">${scheduleOptions(n.espnId)}</select>
+      <div class="two">
+        <div><label for="nbSize">Size</label><select id="nbSize" name="size"><option value="25" ${size === 25 ? "selected" : ""}>25 squares (5×5)</option><option value="100" ${size === 100 ? "selected" : ""}>100 squares (10×10)</option></select></div>
+        <div><label for="nbPrice">Price per square ($)</label><input id="nbPrice" name="price" type="number" min="1" step="1" value="${esc(n.price)}"></div>
+      </div>
+      <div class="two">
+        <div><label for="nbQ1">End of Q1 (% of pot)</label><input id="nbQ1" name="q1" type="number" min="0" max="100" value="${esc(n.q1)}"></div>
+        <div><label for="nbQ2">Halftime (%)</label><input id="nbQ2" name="q2" type="number" min="0" max="100" value="${esc(n.q2)}"></div>
+        <div><label for="nbQ3">End of Q3 (%)</label><input id="nbQ3" name="q3" type="number" min="0" max="100" value="${esc(n.q3)}"></div>
+        <div><label for="nbPer">$ per score change (optional)</label><input id="nbPer" name="perScore" type="number" min="0" step="1" value="${esc(n.perScore)}"></div>
+      </div>
+      <p class="small">Full pot ${$$$(pot)}: Q1 ${$$$(amt[0])} · Half ${$$$(amt[1])} · Q3 ${$$$(amt[2])} · Final ${per ? "everything left" : `${$$$(fin)} (${100 - pc.reduce((s, x) => s + x, 0)}%)`}${per ? ` · plus ${$$$(per)} on every score change` : ""}</p>
+      <p class="small muted">Scores fill in automatically from the free NFL feed a few minutes after each score and quarter. Numbers draw themselves at kickoff if you haven't drawn them.</p>
+      <button class="btn green" type="submit" ${fin <= 0 && !per ? "disabled" : ""}>Create board</button>
+    </form></details></div>`;
+}
+
 function renderBoards() {
   const d = st.data;
-  const teams = d.boards[0].teams;
-  return d.boards.map((b) => {
+  const sbBoards = d.boards.filter((b) => b.gameId === 1);
+  const teams = (sbBoards[0] ?? d.boards[0]).teams;
+  const visible = d.boards.filter((b) => !b.hidden);
+  const hidden = d.boards.filter((b) => b.hidden);
+  return newBoardCard() + visible.map((b) => {
     const q = st.quarter[b.id] ?? 1;
     const links = [d.me].filter((a) => d.admins[a]).map((a) => {
       const url = boardUrl(b.id, a);
@@ -161,19 +215,25 @@ function renderBoards() {
         ${b.status !== "closed" ? `<button class="btn ghost small" data-board="${b.id}" data-bact="close">Stop sales</button>` : ""}
         <button class="btn green small" data-board="${b.id}" data-bact="draw" ${b.counts.pending ? "disabled title='Resolve unpaid squares first'" : ""}>Draw numbers</button>
       </div>`;
+    const g = d.games.find((x) => x.id === b.gameId);
+    const meta = `${b.size} squares · ${money(b.priceCents)} each${g?.startsAt ? ` · ${esc(kickoff(g.startsAt))}` : ""}${g?.auto ? " · auto scoring" : ""}`;
     const stText = { open: "Open to everyone", priority: `Waitlist only until ${b.priorityUntil ? when(b.priorityUntil) : ""}`, closed: "Not selling", locked: "Numbers drawn" }[b.status];
     return `<div class="card">
       <div class="spread"><h2 style="margin:0">${esc(b.name)}</h2><span class="badge ${b.status}">${stText}</span></div>
+      <p class="small muted" style="margin:2px 0">${meta}</p>
       <p class="small">${b.counts.paid} paid · ${b.counts.pending} unpaid · ${b.counts.open} open · collected ${money(b.counts.paid * b.priceCents)}</p>
       ${actions}
       <h3>Your link to text out</h3>${links}
       ${quarterTabs(b, q).replaceAll("data-q=", `data-bq="${b.id}" data-q=`)}
       ${gridHtml(b, { quarter: q, admin: true })}
+      ${b.gameId !== 1 ? `<p class="small" style="margin-top:8px"><button class="btn ghost small" data-board="${b.id}" data-bact="hide">Hide this board</button> <span class="muted">Takes it off the public page (after payouts). Nothing is deleted.</span></p>` : ""}
     </div>`;
-  }).join("") + `
+  }).join("") + (hidden.length ? `<div class="card"><details><summary>Hidden boards (${hidden.length})</summary>
+      ${hidden.map((b) => `<div class="spread small"><span>${esc(b.name)} · ${b.counts.paid} paid</span><button class="btn ghost small" data-board="${b.id}" data-bact="unhide">Show again</button></div>`).join("")}
+    </details></div>` : "") + `
     <div class="card">
-      <h2>Teams</h2>
-      <p class="small muted">Fill in after the conference championships. Columns are AFC, rows are NFC, on both boards.</p>
+      <h2>Super Bowl teams</h2>
+      <p class="small muted">Fill in after the conference championships, or link the Super Bowl on the Game day tab and the teams fill in for you. Columns are AFC, rows are NFC, on both boards.</p>
       <form id="teamsForm" class="two">
         <div><label for="tafc">AFC team</label><input id="tafc" name="afc" type="text" value="${esc(teams.afc === "AFC" ? "" : teams.afc)}" placeholder="AFC"></div>
         <div><label for="tnfc">NFC team</label><input id="tnfc" name="nfc" type="text" value="${esc(teams.nfc === "NFC" ? "" : teams.nfc)}" placeholder="NFC"></div>
@@ -208,14 +268,33 @@ function renderWaitlist() {
 
 function renderGame() {
   const d = st.data;
-  const g = d.game;
+  // Games that have a board on the site, soonest first; the Super Bowl last.
+  const withBoards = d.games.filter((x) => d.boards.some((b) => b.gameId === x.id && !b.hidden));
+  withBoards.sort((a, b) => (a.id === 1) - (b.id === 1) || new Date(a.startsAt || 8.64e15) - new Date(b.startsAt || 8.64e15));
+  if (!withBoards.some((x) => x.id === st.gameId)) st.gameId = (withBoards.find((x) => x.state.started && !x.state.finished) ?? withBoards.find((x) => !x.state.finished) ?? withBoards[0])?.id;
+  const g = d.games.find((x) => x.id === st.gameId);
+  if (!g) return `<div class="card"><p class="muted">No games yet.</p></div>`;
   const s = g.state;
-  const b0 = d.boards[0];
-  const undrawn = d.boards.filter((b) => !b.numbers && (b.counts.paid > 0));
-  const pts = (team) => [6, 3, 2, 1].map((p) => `<button class="btn ${team === "afc" ? "" : "green"}" data-score="${team}" data-pts="${p}" ${!s.started || s.finished ? "disabled" : ""}>+${p}</button>`).join("");
+  const boards = d.boards.filter((b) => b.gameId === g.id && !b.hidden);
+  const b0 = boards[0];
+  const manual = !g.auto;
+  const undrawn = boards.filter((b) => !b.numbers && (b.counts.paid > 0));
+  const pts = (team) => [6, 3, 2, 1].map((p) => `<button class="btn ${team === "afc" ? "" : "green"}" data-score="${team}" data-pts="${p}" ${!manual || !s.started || s.finished ? "disabled" : ""}>+${p}</button>`).join("");
+  const picker = withBoards.length > 1 ? `<div class="qtabs" style="flex-wrap:wrap">${withBoards.map((x) => `<button type="button" data-pickgame="${x.id}" aria-pressed="${x.id === g.id}">${esc(x.name)}${x.state.started && !x.state.finished ? " · LIVE" : x.state.finished ? " · final" : ""}</button>`).join("")}</div>` : "";
+  if (!g.espnId) loadSchedule();
+  const autoCard = g.espnId
+    ? `<div class="banner ${g.syncNote?.startsWith("Feed problem") || g.syncNote?.startsWith("Couldn't") ? "warn" : g.auto ? "good" : "info"} small">
+        <strong>Auto scoring ${g.auto ? "on" : "off"}.</strong>
+        ${g.auto ? `Scores come from the free NFL feed every 5 minutes${g.lastSyncedAt ? ` (last checked ${when(g.lastSyncedAt)})` : ""}. ${g.startsAt && new Date(g.startsAt) > new Date() ? `Starts checking at kickoff, ${esc(kickoff(g.startsAt))}.` : ""}` : "You're entering scores by hand."}
+        ${g.syncNote ? `<br>${esc(g.syncNote)}` : ""}
+        <div class="row" style="margin-top:6px">
+          ${g.auto ? `<button class="btn ghost small" data-gact="sync">Check now</button><button class="btn ghost small" data-gact="auto_off">Turn off (score by hand)</button>` : `<button class="btn small" data-gact="auto_on">Turn auto scoring back on</button>`}
+        </div></div>`
+    : `<div class="banner info small"><strong>Not linked to the NFL schedule.</strong> Link it and scores fill in automatically after each score and quarter (teams too).
+        <form id="linkForm" class="row" style="margin-top:6px"><select name="espnId" style="max-width:340px">${scheduleOptions("")}</select><button class="btn small" type="submit">Link game</button></form></div>`;
   const sentSet = new Set(d.payoutsSent.map((p) => `${p.boardId}:${p.eventId}`));
   const byId = new Map(d.orders.map((o) => [o.id, o]));
-  const payoutTables = d.boards.filter((b) => b.counts.paid > 0).map((b) => {
+  const payoutTables = boards.filter((b) => b.counts.paid > 0).map((b) => {
     const lines = b.payouts.lines;
     const rows = lines.map((l) => {
       const o = l.owner?.orderId ? byId.get(l.owner.orderId) : null;
@@ -236,22 +315,24 @@ function renderGame() {
   }).join("");
 
   return `
-    ${undrawn.length ? `<div class="banner warn small">Numbers aren't drawn yet for ${undrawn.map((b) => esc(b.name)).join(" and ")}. Draw them on the Boards tab before kickoff.</div>` : ""}
+    ${picker}
+    ${autoCard}
+    ${undrawn.length ? `<div class="banner warn small">Numbers aren't drawn yet for ${undrawn.map((b) => esc(b.name)).join(" and ")}. Draw them on the Boards tab before kickoff${g.auto ? ", or they'll draw themselves when the game starts" : ""}.</div>` : ""}
     <div class="card">
-      ${scoreHtml(b0, g)}
-      ${!s.started ? `<button class="btn big green" data-game="start" style="margin-top:12px">Kickoff: start game at 0-0</button><p class="small muted">This records the 0-0 score change, which pays the Q1 0/0 square.</p>` : ""}
-      <h3>${esc(b0.teams.afc)} scores</h3><div class="row">${pts("afc")}</div>
-      <h3>${esc(b0.teams.nfc)} scores</h3><div class="row">${pts("nfc")}</div>
-      <p class="small muted">Enter a touchdown as +6, then the extra point (+1) or 2-point try (+2) as its own score change. A missed PAT is nothing. Safety = +2.</p>
-      <div class="row" style="margin-top:10px">
+      ${b0 ? scoreHtml(b0, g) : ""}
+      ${!s.started && manual ? `<button class="btn big green" data-game="start" style="margin-top:12px">Kickoff: start game at 0-0</button><p class="small muted">This records the 0-0 score change, which pays the Q1 0/0 square.</p>` : ""}
+      ${manual ? `<h3>${esc(b0?.teams.afc ?? "Top")} scores</h3><div class="row">${pts("afc")}</div>
+      <h3>${esc(b0?.teams.nfc ?? "Side")} scores</h3><div class="row">${pts("nfc")}</div>` : ""}
+      ${manual ? `<p class="small muted">Enter a touchdown as +6, then the extra point (+1) or 2-point try (+2) as its own score change. A missed PAT is nothing. Safety = +2.</p>` : ""}
+      ${manual ? `<div class="row" style="margin-top:10px">
         ${s.started && !s.finished && s.quarter < 4 ? `<button class="btn" data-game="end_quarter">End of ${QL[s.quarter]}${s.quarter === 2 ? " (halftime)" : ""}</button>` : ""}
         ${s.started && !s.finished && s.quarter === 4 && s.afc === s.nfc ? `<button class="btn" data-game="overtime">Tied: start overtime</button>` : ""}
         ${s.started && !s.finished && s.quarter >= 4 ? `<button class="btn green" data-game="final">Final score</button>` : ""}
         ${g.events.length ? `<button class="btn danger" data-game="undo">Undo last</button>` : ""}
       </div>
-      <p class="small muted">Score overturned by replay or a penalty? Tap <strong>Undo last</strong>, which takes it out as if it never happened.</p>
+      <p class="small muted">Score overturned by replay or a penalty? Tap <strong>Undo last</strong>, which takes it out as if it never happened.</p>` : `<p class="small muted">To fix a score by hand, turn auto scoring off first. Scores the feed takes back (replay, penalty) are removed automatically.</p>`}
       <details><summary class="small">Score log (${g.events.length})</summary>
-        <table><tbody>${g.events.slice().reverse().map((e) => `<tr><td>${QL[e.quarter]}</td><td>${esc(e.label || e.kind)}</td><td class="num">${e.afc}–${e.nfc}</td><td class="small muted">${when(e.at)}</td></tr>`).join("")}</tbody></table>
+        <table><tbody>${g.events.slice().reverse().map((e) => `<tr><td>${QL[e.quarter]}</td><td>${esc(e.label || e.kind)}</td><td class="num">${e.afc}–${e.nfc}</td><td class="small muted">${when(e.at)}${e.by === "auto" ? " · auto" : ""}</td></tr>`).join("")}</tbody></table>
       </details>
     </div>
     ${payoutTables}`;
@@ -335,26 +416,34 @@ document.addEventListener("click", async (e) => {
     const b = st.data.boards.find((x) => x.id === boardId);
     let hours;
     if (action === "open_waitlist") { hours = prompt("How many hours should waitlist people get first pick?", "24"); if (hours == null) return; }
+    if (action === "hide" && !confirm(`Hide ${b.name} from the public page? You can show it again from Hidden boards.`)) return;
     if (action === "draw" && !confirm(`Draw ${b.name}'s numbers now? This locks the board: no more sales, and the numbers can't be redrawn. Tip: do it on a screen share or video so everyone sees it.`)) return;
-    act("board", { boardId, action, hours }, { open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!" }[action]).catch(() => {});
+    act("board", { boardId, action, hours }, { open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!", hide: "Board hidden", unhide: "Board shown" }[action]).catch(() => {});
     return;
   }
 
+  const pg = t.closest("[data-pickgame]");
+  if (pg) { st.gameId = Number(pg.dataset.pickgame); render(); return; }
+  const ga = t.closest("[data-gact]");
+  if (ga) {
+    const action = ga.dataset.gact;
+    if (action === "auto_off" && !confirm("Turn off auto scoring for this game? You'll enter and fix scores by hand until you turn it back on (which re-syncs to the feed).")) return;
+    act("game", { gameId: st.gameId, action }, { sync: "Checked the feed", auto_off: "Auto scoring off", auto_on: "Auto scoring on" }[action]).catch(() => {});
+    return;
+  }
   const sc = t.closest("[data-score]");
-  if (sc) { act("score", { action: "add", team: sc.dataset.score, points: Number(sc.dataset.pts) }, `+${sc.dataset.pts} ${sc.dataset.score.toUpperCase()}`).catch(() => {}); return; }
+  if (sc) { act("score", { gameId: st.gameId, action: "add", team: sc.dataset.score, points: Number(sc.dataset.pts) }, `+${sc.dataset.pts}`).catch(() => {}); return; }
   const gm = t.closest("[data-game]");
   if (gm) {
     const action = gm.dataset.game;
     if (action === "undo" && !confirm("Undo the last entry? Use this when a score is overturned or entered by mistake.")) return;
     if (action === "final" && !confirm(`Record the final score?`)) return;
-    act("score", { action }, { start: "Game on: 0-0 recorded", end_quarter: "Quarter ended", overtime: "Overtime", final: "Final recorded", undo: "Undone" }[action]).catch(() => {});
+    act("score", { gameId: st.gameId, action }, { start: "Game on: 0-0 recorded", end_quarter: "Quarter ended", overtime: "Overtime", final: "Final recorded", undo: "Undone" }[action]).catch(() => {});
     return;
   }
   const cell = t.closest(".sq");
   if (cell && st.data) {
-    const card = cell.closest(".card");
-    const sq = [...$$(".grid", document)].indexOf(cell.closest(".grid"));
-    const b = st.data.boards[sq];
+    const b = st.data.boards.find((x) => x.id === Number(cell.closest(".grid")?.dataset.boardId));
     const s = b?.squares[Number(cell.dataset.i)];
     if (s && s.o) {
       const o = st.data.orders.find((x) => x.id === s.o);
@@ -370,7 +459,23 @@ document.addEventListener("change", (e) => {
     act("payout", { boardId, eventId, sent: s.checked }, s.checked ? "Marked paid out" : "Unmarked").catch(() => {});
   }
 });
+// Keep the new-board form's values across the 20-second refresh.
+function saveNb(e) {
+  const f = e.target.closest("#newBoardForm");
+  if (!f) return false;
+  for (const k of ["espnId", "size", "price", "perScore", "q1", "q2", "q3"]) st.nb[k] = f.elements[k].value;
+  return true;
+}
+document.addEventListener("toggle", (e) => {
+  if (e.target.id === "nbDetails") { st.nb.open = e.target.open; if (st.nb.open) loadSchedule(); }
+}, true);
 document.addEventListener("input", (e) => {
+  if (saveNb(e)) {
+    const id = e.target.id, pos = e.target.selectionStart;
+    render();
+    const el = document.getElementById(id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} }
+    return;
+  }
   if (e.target.id === "search") {
     st.search = e.target.value;
     const pos = e.target.selectionStart;
@@ -379,6 +484,22 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("submit", (e) => {
+  if (e.target.id === "newBoardForm") {
+    e.preventDefault();
+    const n = st.nb;
+    if (!n.espnId) return toast("Pick a game first.", true);
+    act("board", { action: "create", espnId: n.espnId, size: Number(n.size), price: Number(n.price), perScore: Number(n.perScore), q1: Number(n.q1), q2: Number(n.q2), q3: Number(n.q3) }, "Board created")
+      .then(() => { st.nb = { ...st.nb, open: false, espnId: "" }; render(); })
+      .catch(() => {});
+    return;
+  }
+  if (e.target.id === "linkForm") {
+    e.preventDefault();
+    const espnId = e.target.espnId.value;
+    if (!espnId) return toast("Pick the game first.", true);
+    act("game", { gameId: st.gameId, action: "link", espnId }, "Linked: auto scoring on").catch(() => {});
+    return;
+  }
   if (e.target.id === "teamsForm") {
     e.preventDefault();
     act("board", { action: "teams", afc: e.target.afc.value, nfc: e.target.nfc.value }, "Teams saved").catch(() => {});

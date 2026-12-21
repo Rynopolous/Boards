@@ -3,6 +3,8 @@ import { q, tx } from "../../lib/db.mjs";
 import { drawNumbers, gameState } from "../../lib/game.mjs";
 import { housekeepAndNotify, publicOrder, squareLabel } from "../../lib/orders.mjs";
 import { boardView, gameView, loadCore } from "../../lib/snapshot.mjs";
+import { AFC, fetchGame, upcomingGames } from "../../lib/espn.mjs";
+import { refreshTeams, syncGame } from "../../lib/autoscore.mjs";
 import { ADMINS, HOLD_HOURS, HttpError, cleanName, handle, json, readJson, siteUrl, venmoUsername } from "../../lib/util.mjs";
 
 export default handle(async (req, context) => {
@@ -22,6 +24,13 @@ export default handle(async (req, context) => {
 
   const me = requireAdmin(req);
   if (action === "state" && req.method === "GET") return json(await adminState(context, me));
+  if (action === "games" && req.method === "GET") {
+    try {
+      return json({ games: await upcomingGames() });
+    } catch (e) {
+      throw new HttpError(502, "Couldn't load the NFL schedule right now. Try again in a minute.");
+    }
+  }
   if (req.method !== "POST") throw new HttpError(405, "Use POST.");
   const body = await readJson(req);
 
@@ -30,6 +39,7 @@ export default handle(async (req, context) => {
     case "venmo": return json(await venmoAction(me, body));
     case "board": return json(await boardAction(me, body));
     case "score": return json(await scoreAction(me, body));
+    case "game": return json(await gameAction(me, body));
     case "payout": return json(await payoutAction(me, body));
     case "waitlist": return json(await waitlistAction(me, body));
     default: throw new HttpError(404, "Unknown action.");
@@ -40,7 +50,7 @@ export const config = { path: "/api/admin/:action" };
 
 async function adminState(context, me) {
   await housekeepAndNotify(context);
-  const { boards, orders, events } = await loadCore();
+  const { boards, orders, events, games } = await loadCore();
   const [recent, waitlist, venmo, sent] = await Promise.all([
     q(`SELECT * FROM orders WHERE status IN ('released','refunded') ORDER BY COALESCE(released_at, created_at) DESC LIMIT 50`),
     q(`SELECT * FROM waitlist WHERE status <> 'removed' ORDER BY created_at`),
@@ -54,7 +64,7 @@ async function adminState(context, me) {
     siteUrl: siteUrl(context),
     holdHours: HOLD_HOURS,
     boards: boards.map((b) => boardView(b, orders, events, { admin: true })),
-    game: gameView(events),
+    games: games.map((g) => gameView(events, g)),
     orders: orders.map(fullOrder),
     closedOrders: recent.map(fullOrder),
     waitlist: waitlist.map((w) => ({ id: w.id, firstName: w.first_name, lastName: w.last_name, phone: w.phone, squaresWanted: w.squares_wanted, seller: w.seller, status: w.status, createdAt: w.created_at, notifiedAt: w.notified_at })),
@@ -169,11 +179,17 @@ async function venmoAction(me, { paymentId, action, orderIds }) {
   });
 }
 
-async function boardAction(me, { boardId, action, hours, afc, nfc, force }) {
+async function boardAction(me, body) {
+  const { boardId, action, hours, afc, nfc, force } = body;
+  if (action === "create") return createBoard(me, body);
+  if (action === "hide" || action === "unhide") {
+    await q(`UPDATE boards SET hidden = $2 WHERE id = $1`, [boardId, action === "hide"]);
+    return { ok: true };
+  }
   if (action === "teams") {
     const a = cleanName(afc) ?? null;
     const n = cleanName(nfc) ?? null;
-    await q(`UPDATE boards SET afc_team = $1, nfc_team = $2`, [a, n]);
+    await q(`UPDATE boards SET afc_team = $1, nfc_team = $2 WHERE game_id = 1`, [a, n]);
     return { ok: true };
   }
   return tx(async (c) => {
@@ -216,13 +232,16 @@ async function boardAction(me, { boardId, action, hours, afc, nfc, force }) {
 
 const POINTS = new Set([1, 2, 3, 6]);
 
-async function scoreAction(me, { action, team, points, label }) {
+async function scoreAction(me, { gameId = 1, action, team, points, label }) {
   return tx(async (c) => {
     await c.query(`LOCK TABLE score_events IN EXCLUSIVE MODE`);
-    const events = (await c.query(`SELECT * FROM score_events WHERE NOT voided ORDER BY id`)).rows;
+    const game = (await c.query(`SELECT * FROM games WHERE id = $1`, [gameId])).rows[0];
+    if (!game) throw new HttpError(404, "No such game.");
+    if (game.auto_score) throw new HttpError(409, "Auto scoring is on for this game. Turn it off to enter or undo scores by hand.");
+    const events = (await c.query(`SELECT * FROM score_events WHERE game_id = $1 AND NOT voided ORDER BY id`, [game.id])).rows;
     const st = gameState(events);
     const add = (kind, quarter, afc, nfc, lbl) =>
-      c.query(`INSERT INTO score_events (kind, quarter, afc, nfc, label, created_by) VALUES ($1,$2,$3,$4,$5,$6)`, [kind, quarter, afc, nfc, lbl ?? null, me]);
+      c.query(`INSERT INTO score_events (game_id, kind, quarter, afc, nfc, label, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [game.id, kind, quarter, afc, nfc, lbl ?? null, me]);
 
     switch (action) {
       case "start":
@@ -284,6 +303,97 @@ async function waitlistAction(me, { id, action }) {
   if (!status) throw new HttpError(400, "Unknown waitlist action.");
   await q(`UPDATE waitlist SET status = $2, notified_at = CASE WHEN $2 = 'notified' THEN NOW() ELSE notified_at END WHERE id = $1`, [id, status]);
   return { ok: true };
+}
+
+/**
+ * New board for an NFL game from the schedule.
+ * body: { espnId, size: 25|100, price (dollars), perScore (dollars, full board),
+ *         q1, q2, q3 (percent of the pot at the end of Q1 / halftime / Q3; the final gets the rest) }
+ */
+async function createBoard(me, body) {
+  const size = Number(body.size) === 100 ? 100 : 25;
+  const priceCents = Math.round(Number(body.price) * 100);
+  if (!Number.isFinite(priceCents) || priceCents < 100 || priceCents > 100000) throw new HttpError(400, "Price must be between $1 and $1,000 a square.");
+  const pct = [body.q1, body.q2, body.q3].map((x) => Number(x) || 0);
+  if (pct.some((x) => x < 0 || x > 100)) throw new HttpError(400, "Quarter percentages must be 0-100.");
+  const potCents = size * priceCents;
+  const perScoreCents = Math.max(0, Math.round((Number(body.perScore) || 0) * 100));
+  const quarterCents = pct.map((x) => Math.round((potCents * x) / 100));
+  if (quarterCents.reduce((s, x) => s + x, 0) >= potCents) throw new HttpError(400, "Q1 + halftime + Q3 must leave something for the final.");
+
+  let feed;
+  try { feed = await fetchGame(String(body.espnId || "")); } catch { throw new HttpError(502, "Couldn't look up that game. Try again in a minute."); }
+  if (!feed.away || !feed.home) throw new HttpError(400, "Pick a game from the list.");
+  if (feed.state === "post") throw new HttpError(409, "That game is already over.");
+
+  return tx(async (c) => {
+    let game = (await c.query(`SELECT * FROM games WHERE espn_id = $1`, [feed.espnId])).rows[0];
+    if (!game) {
+      game = (await c.query(
+        `INSERT INTO games (name, espn_id, starts_at, top_side, auto_score) VALUES ($1,$2,$3,'away',TRUE) RETURNING *`,
+        [`${feed.away.abbr} @ ${feed.home.abbr}`, feed.espnId, feed.startsAt]
+      )).rows[0];
+    }
+    const topTeam = game.top_side === "home" ? feed.home : feed.away;
+    const sideTeam = game.top_side === "home" ? feed.away : feed.home;
+    const count = (await c.query(`SELECT COUNT(*)::int AS n FROM boards WHERE game_id = $1`, [game.id])).rows[0].n;
+    const nextId = (await c.query(`SELECT COALESCE(MAX(id), 0) + 1 AS id FROM boards`)).rows[0].id;
+    const name = `${game.name}${count ? ` #${count + 1}` : ""}`;
+    const b = (await c.query(
+      `INSERT INTO boards (id, name, status, price_cents, afc_team, nfc_team, game_id, size, per_score_cents, quarter_cents)
+       VALUES ($1,$2,'open',$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [nextId, name, priceCents, topTeam.name, sideTeam.name, game.id, size, perScoreCents, quarterCents]
+    )).rows[0];
+    const side = size === 25 ? 5 : 10;
+    await c.query(
+      `INSERT INTO squares (board_id, idx) SELECT $1, r * 10 + col FROM generate_series(0, $2 - 1) AS r, generate_series(0, $2 - 1) AS col`,
+      [b.id, side]
+    );
+    return { ok: true, boardId: b.id };
+  });
+}
+
+/** Per-game settings: auto scoring on/off, link to an ESPN game, sync now. */
+async function gameAction(me, { gameId, action, espnId }) {
+  const game = (await q(`SELECT * FROM games WHERE id = $1`, [gameId]))[0];
+  if (!game) throw new HttpError(404, "No such game.");
+  switch (action) {
+    case "auto_on":
+    case "auto_off":
+      if (action === "auto_on" && !game.espn_id) throw new HttpError(409, "Link this game to the NFL schedule first.");
+      await q(`UPDATE games SET auto_score = $2, sync_note = NULL WHERE id = $1`, [game.id, action === "auto_on"]);
+      if (action === "auto_on") await syncNow(game.id);
+      return { ok: true };
+    case "link": {
+      let feed;
+      try { feed = await fetchGame(String(espnId || "")); } catch { throw new HttpError(502, "Couldn't look up that game. Try again in a minute."); }
+      if (!feed.away || !feed.home) throw new HttpError(400, "Pick a game from the list.");
+      // The Super Bowl board puts the AFC team across the top; other boards put the away team there.
+      const topSide = game.id === 1 && AFC.has(feed.home.abbr) && !AFC.has(feed.away.abbr) ? "home" : "away";
+      await q(`UPDATE games SET espn_id = $2, starts_at = $3, top_side = $4, auto_score = TRUE, sync_note = NULL WHERE id = $1`, [game.id, feed.espnId, feed.startsAt, topSide]);
+      await refreshTeams({ ...game, top_side: topSide }, feed); // fills team names once they're known (not "TBD")
+      await syncNow(game.id);
+      return { ok: true };
+    }
+    case "sync":
+      if (!game.auto_score || !game.espn_id) throw new HttpError(409, "Auto scoring is off for this game.");
+      await syncNow(game.id);
+      return { ok: true };
+    default:
+      throw new HttpError(400, "Unknown game action.");
+  }
+}
+
+async function syncNow(gameId) {
+  const game = (await q(`SELECT * FROM games WHERE id = $1`, [gameId]))[0];
+  if (!game?.espn_id || !game.auto_score) return;
+  try {
+    const feed = await fetchGame(game.espn_id);
+    if (feed.state === "pre") { await q(`UPDATE games SET last_synced_at = NOW(), sync_note = NULL WHERE id = $1`, [game.id]); return; }
+    await syncGame(game, feed);
+  } catch (e) {
+    await q(`UPDATE games SET last_synced_at = NOW(), sync_note = $2 WHERE id = $1`, [game.id, `Couldn't reach the score feed (${String(e.message).slice(0, 80)})`]);
+  }
 }
 
 export { squareLabel };

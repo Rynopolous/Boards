@@ -72,7 +72,7 @@ function squareText(sq, i, opts) {
 /** The 100 squares, in board order, as grid cells. */
 function squareCells(board, opts, wins, current, r) {
   let h = "";
-  for (let c = 0; c < 10; c++) {
+  for (let c = 0; c < (board.side || 10); c++) {
     const i = r * 10 + c;
     const sq = board.squares[i];
     const cls = ["cell", "sq", sq.s];
@@ -88,12 +88,15 @@ function squareCells(board, opts, wins, current, r) {
 /** 11x11 grid HTML. opts: { quarter (1-4, or 0 for all quarters at once), selected:Set, mine:Set, admin } */
 export function gridHtml(board, opts = {}) {
   const w = winners(board);
+  const side = board.side || 10;
+  // A 25-square board's rows and columns each cover two digits.
+  const dig = (arr, k) => (side === 10 ? `${arr[k]}` : `${arr[2 * k]}<span class="dsep">·</span>${arr[2 * k + 1]}`);
   const frame = (cls, h) => `
     <div class="board-wrap">
       <div class="team-top">${esc(board.teams.afc)} →</div>
       <div class="board-row">
         <div class="team-side">${esc(board.teams.nfc)} →</div>
-        <div class="grid ${cls}">${h}</div>
+        <div class="grid ${cls} s${side}" data-board-id="${board.id}" style="grid-template-columns:${cls === "all" ? `repeat(4, minmax(0, .5fr)) repeat(${side}, minmax(0, 1fr))` : `repeat(${side + 1}, minmax(0, 1fr))`}">${h}</div>
       </div>
     </div>`;
 
@@ -104,12 +107,12 @@ export function gridHtml(board, opts = {}) {
     let h = "";
     for (let q = 1; q <= 4; q++) {
       h += `<div class="cell hdr qlabel" style="grid-column: span 4">${QL[q]}${q === 4 ? "/OT" : ""} →</div>`;
-      for (let c = 0; c < 10; c++) h += `<div class="cell hdr afc q${q}">${N[q].afc[c]}</div>`;
+      for (let c = 0; c < side; c++) h += `<div class="cell hdr afc q${q}">${dig(N[q].afc, c)}</div>`;
     }
     for (let q = 1; q <= 4; q++) h += `<div class="cell hdr qlabel down">${QL[q]}</div>`;
-    h += `<div class="cell spacer" style="grid-column: span 10"></div>`;
-    for (let r = 0; r < 10; r++) {
-      for (let q = 1; q <= 4; q++) h += `<div class="cell hdr nfc q${q}">${N[q].nfc[r]}</div>`;
+    h += `<div class="cell spacer" style="grid-column: span ${side}"></div>`;
+    for (let r = 0; r < side; r++) {
+      for (let q = 1; q <= 4; q++) h += `<div class="cell hdr nfc q${q}">${dig(N[q].nfc, r)}</div>`;
       h += squareCells(board, opts, w.set, current, r);
     }
     return frame("all", h);
@@ -122,9 +125,9 @@ export function gridHtml(board, opts = {}) {
   );
   const current = w.last && Math.min(w.last.quarter, 4) === q ? w.last.squareIdx : null;
   let h = `<div class="cell hdr corner">${board.numbers ? QL[q] : ""}</div>`;
-  for (let c = 0; c < 10; c++) h += `<div class="cell hdr afc">${nums ? nums.afc[c] : "?"}</div>`;
-  for (let r = 0; r < 10; r++) {
-    h += `<div class="cell hdr nfc">${nums ? nums.nfc[r] : "?"}</div>`;
+  for (let c = 0; c < side; c++) h += `<div class="cell hdr afc">${nums ? dig(nums.afc, c) : "?"}</div>`;
+  for (let r = 0; r < side; r++) {
+    h += `<div class="cell hdr nfc">${nums ? dig(nums.nfc, r) : "?"}</div>`;
     h += squareCells(board, opts, quarterWins, current, r);
   }
   return frame("", h);

@@ -28,6 +28,9 @@ export default handle(async (req, context) => {
     await housekeepAndNotify(context, c);
     const board = (await c.query(`SELECT * FROM boards WHERE id = $1 FOR UPDATE`, [boardId])).rows[0];
     if (!board) throw new HttpError(404, "That board doesn't exist.");
+    if (board.hidden) throw new HttpError(409, `${board.name} is closed.`);
+    const side = board.size === 25 ? 5 : 10;
+    if (squares.some((i) => Math.floor(i / 10) >= side || i % 10 >= side)) throw new HttpError(400, "Unknown square.");
 
     if (board.status === "closed") throw new HttpError(409, `${board.name} isn't open yet. Join the waitlist and we'll text you.`);
     if (board.status === "locked") throw new HttpError(409, `${board.name} is closed. The numbers have been drawn.`);
@@ -90,7 +93,7 @@ export default handle(async (req, context) => {
     ),
   ];
   if (justFilled) {
-    sends.push(notifyAdmins(`${board.name} is full!`, `Every square on ${board.name} is taken. Collect any unpaid squares, then open the next board.`, { url, tags: "tada" }));
+    sends.push(notifyAdmins(`${board.name} is full!`, `Every square on ${board.name} is taken. Collect any unpaid squares.`, { url, tags: "tada" }));
   }
   context.waitUntil ? context.waitUntil(Promise.all(sends)) : await Promise.all(sends);
 

@@ -30,8 +30,10 @@ async function load() {
   if (!state.boardId) {
     const b = state.data.boards;
     const firstSelling = b.find((x) => ["open", "priority"].includes(x.status) && x.counts.open > 0);
-    state.boardId = Number(params.get("board")) || (firstSelling ?? b[0]).id;
+    const asked = Number(params.get("board"));
+    state.boardId = b.some((x) => x.id === asked) ? asked : (firstSelling ?? b[0]).id;
   }
+  if (!board()) state.boardId = state.data.boards[0]?.id;
   render();
 }
 
@@ -48,8 +50,15 @@ function board() { return state.data.boards.find((b) => b.id === state.boardId);
 
 function render() {
   const b = board();
-  const game = state.data.game;
+  const game = state.data.games[b.gameId] ?? { state: { started: false, finished: false, quarter: 1, afc: 0, nfc: 0 }, events: [] };
   const q = state.quarter ?? Math.min(game.state.quarter, 4);
+  const sb = b.gameId === 1;
+  const kick = game.startsAt ? new Date(game.startsAt).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  document.title = sb ? "Super Bowl Squares" : `${b.name} Squares`;
+  $("header.top h1").textContent = sb ? "🏈 Super Bowl Squares" : "🏈 Football Squares";
+  $("#subtitle").textContent = [`${money(b.priceCents)} a square`, sb ? null : `${b.teams.afc} at ${b.teams.nfc}`, kick || null, b.rules.perScoreCents > 0 ? "pays on every score change" : null].filter(Boolean).join(" · ");
+  const r = b.rules;
+  const qAmt = (i) => r.quarterCents[i] || 0;
   const mine = new Set(state.myOrders.filter((o) => o.boardId === b.id).flatMap((o) => o.squares));
 
   $("#tabs").innerHTML = state.data.boards.map((x) => `
@@ -58,9 +67,9 @@ function render() {
 
   const selling = ["open", "priority"].includes(b.status);
   let banner = "";
-  if (b.status === "open") banner = b.counts.open ? `<div class="banner good"><strong>${b.counts.open} of 100 squares left</strong> on ${esc(b.name)}. Tap the squares you want.</div>` : `<div class="banner warn"><strong>${esc(b.name)} is full.</strong> ${b.id === 1 ? "Join the Board 2 waitlist below." : ""}</div>`;
+  if (b.status === "open") banner = b.counts.open ? `<div class="banner good"><strong>${b.counts.open} of ${b.size} squares left</strong> on ${esc(b.name)}. Tap the squares you want.</div>` : `<div class="banner warn"><strong>${esc(b.name)} is full.</strong> ${b.id === 1 && sb ? "Join the Board 2 waitlist below." : ""}</div>`;
   if (b.status === "priority") banner = `<div class="banner warn"><strong>${esc(b.name)} is open to the waitlist first</strong>, until ${when(b.priorityUntil)}. Use the phone number you joined with.</div>`;
-  if (b.status === "closed") banner = `<div class="banner info"><strong>${esc(b.name)} isn't open yet.</strong> It opens once Board 1 is full. Join the waitlist to get a text and first pick.</div>`;
+  if (b.status === "closed") banner = `<div class="banner info"><strong>${esc(b.name)} isn't open yet.</strong> ${sb && b.id === 2 ? "It opens once Board 1 is full. Join the waitlist for first pick." : "Check back soon."}</div>`;
   if (b.status === "locked") banner = `<div class="banner info"><strong>Numbers are drawn.</strong> ${game.state.started ? "" : "Good luck!"} Tap ${b.numbers ? "Q1–Q4 to see each quarter's numbers" : ""}.</div>`;
 
   const mineOrders = state.myOrders.filter((o) => o.boardId === b.id);
@@ -70,7 +79,8 @@ function render() {
 
   const gameCard = game.state.started ? `<div class="card"><h2>Live</h2>${scoreHtml(b, game)}<h3>Payouts on ${esc(b.name)}</h3>${payoutRows(b, game)}</div>` : "";
 
-  const waitCard = b.id === 2 && b.status === "closed" || (b.id === 1 && state.data.boards[1]?.status === "closed")
+  const b2 = state.data.boards.find((x) => x.id === 2);
+  const waitCard = sb && ((b.id === 2 && b.status === "closed") || (b.id === 1 && b2?.status === "closed"))
     ? `<div class="card spread"><div><strong>Want a square on Board 2?</strong><div class="small muted">Get a text when it opens, plus first pick.</div></div><button class="btn ghost" id="joinWait">Join waitlist</button></div>` : "";
 
   const full = b.counts.paid + b.counts.pending;
@@ -80,7 +90,7 @@ function render() {
     ${myCard}
     ${gameCard}
     <div class="card">
-      <div class="spread"><h2 style="margin:0">${esc(b.name)}</h2><span class="small muted">${full}/100 taken · ${b.counts.paid} paid</span></div>
+      <div class="spread"><h2 style="margin:0">${esc(b.name)}</h2><span class="small muted">${full}/${b.size} taken · ${b.counts.paid} paid</span></div>
       ${quarterTabs(b, q)}
       ${gridHtml(b, { quarter: q, selected: state.selected, mine })}
       <div class="legend"><span class="l-open">Open</span><span class="l-sel">Your pick</span><span class="l-pend">Held, unpaid</span><span class="l-paid">Paid</span>${b.payouts.lines.length ? '<span class="l-win">Winner this quarter</span>' : ""}</div>
@@ -93,22 +103,24 @@ function render() {
         <li>Pay by Venmo (leave the note as is) or cash to ${esc(SELLERS[seller])}.</li>
         <li>Your squares are held for 48 hours. If they aren't paid by then, they go back on the board.</li>
         <li><strong>Save the link to your order page.</strong> That's where you check your squares and payment. We don't send texts.</li>`}
-        <li>${b.status === "locked" ? "The board is full and the numbers are drawn." : "Once the board is full, numbers are drawn at random."} <strong>Everyone gets new numbers each quarter.</strong> Tap Q1–Q4 to see each quarter, or <strong>All</strong> to see every quarter at once. Columns are ${esc(b.teams.afc)}, rows are ${esc(b.teams.nfc)}: match the last digit of each team's score.</li>
+        <li>${b.status === "locked" ? "The numbers are drawn." : `Numbers are drawn at random once the board is full${game.auto ? ", or automatically at kickoff" : ""}.`} <strong>Everyone gets new numbers each quarter.</strong> Tap Q1–Q4 to see each quarter, or <strong>All</strong> to see every quarter at once. Columns are ${esc(b.teams.afc)}, rows are ${esc(b.teams.nfc)}: match the last digit of each team's score.${b.side === 5 ? " On this 25-square board each row and column covers 2 digits." : ""}</li>
+        ${game.auto ? `<li>Scores and winners update automatically, usually within a few minutes of each score and the end of each quarter.</li>` : ""}
         ${b.status === "locked" ? "" : `<li>Splitting a square? Tap <strong>Add name</strong> when you claim it to put up to 4 names on it. The person who buys it pays and collects any winnings.</li>`}
         <li>Only first names show on the board.${b.status === "locked" ? " A square with “+2” is split: tap it to see every name." : ""}</li>
       </ol>
       <h2>Payouts</h2>
+      <p class="small">Full board: ${b.size} squares × ${money(b.priceCents)} = <strong>${money(r.potCents)}</strong> pot.</p>
       <table class="small">
-        <tr><td>Every score change</td><td><strong>$100</strong></td></tr>
-        <tr><td>End of Q1</td><td><strong>$1,500</strong></td></tr>
-        <tr><td>Halftime</td><td><strong>$2,000</strong></td></tr>
-        <tr><td>End of Q3</td><td><strong>$1,500</strong></td></tr>
-        <tr><td>Final score</td><td><strong>Everything left</strong> in the pot</td></tr>
+        ${r.perScoreCents > 0 ? `<tr><td>Every score change</td><td><strong>${money(r.perScoreCents)}</strong></td></tr>` : ""}
+        ${qAmt(0) ? `<tr><td>End of Q1</td><td><strong>${money(qAmt(0))}</strong></td></tr>` : ""}
+        ${qAmt(1) ? `<tr><td>Halftime</td><td><strong>${money(qAmt(1))}</strong></td></tr>` : ""}
+        ${qAmt(2) ? `<tr><td>End of Q3</td><td><strong>${money(qAmt(2))}</strong></td></tr>` : ""}
+        <tr><td>Final score</td><td><strong>${r.perScoreCents > 0 ? "Everything left" : money(r.potCents - qAmt(0) - qAmt(1) - qAmt(2))}</strong>${r.perScoreCents > 0 ? " in the pot" : ""}</td></tr>
       </table>
       <ul class="small">
-        <li>Score changes include 0-0 at kickoff, and every extra point or 2-point conversion counts on its own. Scores taken back by replay or penalty don't count.</li>
+        ${r.perScoreCents > 0 ? `<li>Score changes include 0-0 at kickoff, and every extra point or 2-point conversion counts on its own. Scores taken back by replay or penalty don't count.</li>` : ""}
         <li>Overtime scores use Q4 numbers, and the final is the score after overtime.</li>
-        <li>Amounts above are for a full board. If a board doesn't fill, every payout shrinks to match (70 squares sold = 70%). If an unsold square hits, that money goes to the final.</li>
+        <li>Amounts above are for a full board. If a board doesn't fill, every payout shrinks to match (${Math.round(b.size * 0.8)} of ${b.size} sold = 80%). If an unsold square hits, that money goes to the final.</li>
       </ul>
     </div>
     <p class="small muted" style="text-align:center">Questions? Contact ${SELLERS[seller]}.</p>`;
@@ -286,7 +298,7 @@ async function showOrder(code) {
       <div><strong>Want a square on Board 2 too?</strong><div class="small muted">Get a text when it opens, plus first pick.</div></div>
       <button class="btn ghost" id="joinWait">Join waitlist</button>
     </div>
-    <p><a class="btn ghost" href="/">← Back to the board</a></p>`;
+    <p><a class="btn ghost" href="/?board=${order.boardId}">← Back to the board</a></p>`;
   if (order.status === "pending") setTimeout(() => document.visibilityState === "visible" ? showOrder(code) : setTimeout(() => showOrder(code), 15000), 15000);
 }
 
