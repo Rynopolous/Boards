@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Squares admin</title>
+  <meta name="theme-color" content="#0f1f3a">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏈</text></svg>">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <div class="spread"><h1>🏈 Squares admin</h1><span id="who" class="small"></span></div>
+      <p id="sub">Pending players, payments, boards and game day</p>
+      <nav class="tabs" id="tabs" role="tablist"></nav>
+    </div>
+  </header>
+  <main class="wrap" id="main"><p class="muted">Loading…</p></main>
+
+  <dialog id="loginDlg">
+    <form class="dbody" id="loginForm" novalidate>
+      <h2>Admin login</h2>
+      <label for="lu">Who are you?</label>
+      <select id="lu" name="user"><option value="ryan">Ryan</option><option value="brock">Brock</option></select>
+      <label for="lp">Password</label>
+      <input id="lp" name="password" type="password" autocomplete="current-password" required>
+      <div class="err" id="lErr"></div>
+      <button class="btn big" type="submit">Log in</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>

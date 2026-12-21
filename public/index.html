@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Super Bowl Squares</title>
+  <meta name="description" content="Pick your squares for the Super Bowl board.">
+  <meta name="theme-color" content="#0f1f3a">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏈</text></svg>">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <h1>🏈 Super Bowl Squares</h1>
+      <p id="subtitle">$100 a square · pays on every score change</p>
+      <nav class="tabs" id="tabs" role="tablist"></nav>
+    </div>
+  </header>
+
+  <main class="wrap" id="main">
+    <p class="muted" id="loading">Loading the board…</p>
+  </main>
+
+  <div class="sticky hidden" id="bar">
+    <div class="wrap">
+      <div><strong id="barCount"></strong><div class="small" id="barSquares" style="opacity:.8"></div></div>
+      <div class="row">
+        <button class="btn ghost small" id="barClear" style="color:#fff;border-color:#ffffff55">Clear</button>
+        <button class="btn green" id="barGo">Continue</button>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="checkout">
+    <form class="dbody" id="checkoutForm" method="dialog" novalidate>
+      <button class="x" value="cancel" type="button" data-close aria-label="Close">×</button>
+      <h2>Claim your squares</h2>
+      <p class="muted small" id="coSummary"></p>
+      <div class="two">
+        <div><label for="fn">First name</label><input id="fn" name="firstName" type="text" autocomplete="given-name" required maxlength="40"></div>
+        <div><label for="ln">Last name</label><input id="ln" name="lastName" type="text" autocomplete="family-name" required maxlength="40"></div>
+      </div>
+      <label for="ph">Mobile phone</label>
+      <input id="ph" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(612) 555-1234" required>
+      <label>How will you pay?</label>
+      <div class="choice">
+        <label><input type="radio" name="method" value="venmo" checked> Venmo</label>
+        <label><input type="radio" name="method" value="cash"> Cash</label>
+      </div>
+      <p class="small muted" id="coSeller"></p>
+      <p class="small muted">Your squares are held for 48 hours. If they aren't paid by then, they go back on the board.</p>
+      <div class="err" id="coErr"></div>
+      <button class="btn big green" id="coSubmit" type="submit">Hold my squares</button>
+    </form>
+  </dialog>
+
+  <dialog id="waitlistDlg">
+    <form class="dbody" id="waitlistForm" method="dialog" novalidate>
+      <button class="x" type="button" data-close aria-label="Close">×</button>
+      <h2>Board 2 waitlist</h2>
+      <p class="muted small">Board 2 opens once Board 1 is full. People on the waitlist get a text and first pick before it opens to everyone.</p>
+      <div class="two">
+        <div><label for="wfn">First name</label><input id="wfn" name="firstName" type="text" autocomplete="given-name" required maxlength="40"></div>
+        <div><label for="wln">Last name</label><input id="wln" name="lastName" type="text" autocomplete="family-name" required maxlength="40"></div>
+      </div>
+      <label for="wph">Mobile phone</label>
+      <input id="wph" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(612) 555-1234" required>
+      <label for="wn">How many squares would you like?</label>
+      <select id="wn" name="squaresWanted">
+        <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+        <option>6</option><option>7</option><option>8</option><option>9</option><option>10</option>
+      </select>
+      <div class="err" id="wErr"></div>
+      <button class="btn big" type="submit">Add me to the waitlist</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

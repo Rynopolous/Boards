@@ -1,0 +1,260 @@
+import { $, $$, api, esc, gridHtml, money, payoutRows, quarterTabs, scoreHtml, squareLabel, timeLeft, toast, when, QL } from "/common.js";
+
+const params = new URLSearchParams(location.search);
+const SELLERS = { ryan: "Ryan", brock: "Brock" };
+const seller = (() => {
+  const s = (params.get("s") || "").toLowerCase();
+  if (SELLERS[s]) { localStorage.setItem("sb_seller", s); return s; }
+  return SELLERS[localStorage.getItem("sb_seller")] ? localStorage.getItem("sb_seller") : "ryan";
+})();
+
+const store = {
+  get me() { try { return JSON.parse(localStorage.getItem("sb_me")) || {}; } catch { return {}; } },
+  set me(v) { localStorage.setItem("sb_me", JSON.stringify(v)); },
+  get codes() { try { return JSON.parse(localStorage.getItem("sb_codes")) || []; } catch { return []; } },
+  addCode(c) { const s = new Set(this.codes); s.add(c); localStorage.setItem("sb_codes", JSON.stringify([...s])); },
+};
+
+const state = { data: null, boardId: null, selected: new Set(), quarter: null, myOrders: [] };
+
+const STATUS_TEXT = { open: "Open", priority: "Waitlist first", closed: "Not open yet", locked: "Numbers drawn" };
+
+// ---------------- boards ----------------
+async function load() {
+  try {
+    state.data = await api("/api/boards");
+  } catch (e) {
+    $("#main").innerHTML = `<div class="banner bad">Couldn't load the board. ${esc(e.message)}</div>`;
+    return;
+  }
+  if (!state.boardId) {
+    const b = state.data.boards;
+    const firstSelling = b.find((x) => ["open", "priority"].includes(x.status) && x.counts.open > 0);
+    state.boardId = Number(params.get("board")) || (firstSelling ?? b[0]).id;
+  }
+  render();
+}
+
+async function loadMyOrders() {
+  const codes = store.codes;
+  const out = [];
+  for (const c of codes.slice(-10)) {
+    try { out.push((await api(`/api/order/${c}`)).order); } catch {}
+  }
+  state.myOrders = out.filter((o) => ["pending", "paid"].includes(o.status));
+}
+
+function board() { return state.data.boards.find((b) => b.id === state.boardId); }
+
+function render() {
+  const b = board();
+  const game = state.data.game;
+  const q = state.quarter ?? Math.min(game.state.quarter, 4);
+  const mine = new Set(state.myOrders.filter((o) => o.boardId === b.id).flatMap((o) => o.squares));
+
+  $("#tabs").innerHTML = state.data.boards.map((x) => `
+    <button class="tab" role="tab" data-board="${x.id}" aria-selected="${x.id === b.id}">${esc(x.name)}
+      <span class="badge ${x.status}">${x.status === "open" || x.status === "priority" ? `${x.counts.open} left` : STATUS_TEXT[x.status]}</span></button>`).join("");
+
+  const selling = ["open", "priority"].includes(b.status);
+  let banner = "";
+  if (b.status === "open") banner = b.counts.open ? `<div class="banner good"><strong>${b.counts.open} of 100 squares left</strong> on ${esc(b.name)}. Tap the squares you want.</div>` : `<div class="banner warn"><strong>${esc(b.name)} is full.</strong> ${b.id === 1 ? "Join the Board 2 waitlist below." : ""}</div>`;
+  if (b.status === "priority") banner = `<div class="banner warn"><strong>${esc(b.name)} is open to the waitlist first</strong>, until ${when(b.priorityUntil)}. Use the phone number you joined with.</div>`;
+  if (b.status === "closed") banner = `<div class="banner info"><strong>${esc(b.name)} isn't open yet.</strong> It opens once Board 1 is full. Join the waitlist to get a text and first pick.</div>`;
+  if (b.status === "locked") banner = `<div class="banner info"><strong>Numbers are drawn.</strong> ${game.state.started ? "" : "Good luck!"} Tap ${b.numbers ? "Q1–Q4 to see each quarter's numbers" : ""}.</div>`;
+
+  const mineOrders = state.myOrders.filter((o) => o.boardId === b.id);
+  const myCard = mineOrders.length ? `<div class="card"><h2>Your squares</h2>${mineOrders.map((o) => `
+      <div class="spread small"><span>${o.squareLabels.join(", ")} · ${o.status === "paid" ? '<span class="badge paid">Paid</span>' : '<span class="badge pending">Unpaid</span>'}</span>
+      <a href="/?order=${o.code}">${o.status === "paid" ? "Details" : "Pay now"}</a></div>`).join("")}</div>` : "";
+
+  const gameCard = game.state.started ? `<div class="card"><h2>Live</h2>${scoreHtml(b, game)}<h3>Payouts on ${esc(b.name)}</h3>${payoutRows(b, game)}</div>` : "";
+
+  const waitCard = b.id === 2 && b.status === "closed" || (b.id === 1 && state.data.boards[1]?.status === "closed")
+    ? `<div class="card spread"><div><strong>Want a square on Board 2?</strong><div class="small muted">Get a text when it opens, plus first pick.</div></div><button class="btn ghost" id="joinWait">Join waitlist</button></div>` : "";
+
+  const full = b.counts.paid + b.counts.pending;
+  $("#main").innerHTML = `
+    ${banner}
+    ${myCard}
+    ${gameCard}
+    <div class="card">
+      <div class="spread"><h2 style="margin:0">${esc(b.name)}</h2><span class="small muted">${full}/100 taken · ${b.counts.paid} paid</span></div>
+      ${quarterTabs(b, q)}
+      ${gridHtml(b, { quarter: q, selected: state.selected, mine })}
+      <div class="legend"><span class="l-open">Open</span><span class="l-sel">Your pick</span><span class="l-pend">Held, unpaid</span><span class="l-paid">Paid</span>${b.payouts.lines.length ? '<span class="l-win">Winner this quarter</span>' : ""}</div>
+    </div>
+    ${waitCard}
+    <div class="card">
+      <details ${game.state.started ? "" : ""}><summary>How it pays</summary>
+        <ul class="small">
+          <li>${money(b.priceCents)} a square. 100 squares per board.</li>
+          <li>Numbers are drawn at random once the board is full, and <strong>everyone gets new numbers each quarter</strong>.</li>
+          <li><strong>Every score change pays $100</strong>, including 0-0 at kickoff and every extra point or 2-point conversion. Scores taken back by replay or penalty don't count.</li>
+          <li>End of Q1 pays <strong>$1,500</strong>, halftime <strong>$2,000</strong>, end of Q3 <strong>$1,500</strong>. The final score gets <strong>everything left</strong>.</li>
+          <li>Overtime scores use Q4 numbers, and the final is the score after overtime.</li>
+          <li>If a board doesn't fill, every payout shrinks to match (70 squares sold = 70%). If an unsold square hits, that money goes to the final.</li>
+          <li>Columns are ${esc(b.teams.afc)} (last digit of their score), rows are ${esc(b.teams.nfc)}.</li>
+        </ul>
+      </details>
+    </div>
+    <p class="small muted" style="text-align:center">Questions? Contact ${SELLERS[seller]}.</p>`;
+  renderBar();
+  if (!selling && state.selected.size) { state.selected.clear(); renderBar(); }
+}
+
+function renderBar() {
+  const b = board();
+  const n = state.selected.size;
+  $("#bar").classList.toggle("hidden", n === 0);
+  if (!n) return;
+  $("#barCount").textContent = `${n} square${n > 1 ? "s" : ""} · ${money(n * b.priceCents)}`;
+  $("#barSquares").textContent = [...state.selected].sort((a, b) => a - b).map(squareLabel).join(", ");
+}
+
+document.addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-board]");
+  if (tab) { state.boardId = Number(tab.dataset.board); state.selected.clear(); state.quarter = null; render(); return; }
+  const qb = e.target.closest("[data-q]");
+  if (qb) { state.quarter = Number(qb.dataset.q); render(); return; }
+  if (e.target.closest("#joinWait")) { openWaitlist(); return; }
+  if (e.target.closest("[data-close]")) { e.target.closest("dialog").close(); return; }
+  const cell = e.target.closest(".sq");
+  if (cell && state.data) {
+    const i = Number(cell.dataset.i);
+    const b = board();
+    const sq = b.squares[i];
+    if (sq.s !== "open") { toast(`${squareLabel(i)}: ${sq.n} (${sq.s === "paid" ? "paid" : "held"})`); return; }
+    if (!["open", "priority"].includes(b.status)) { toast(b.status === "locked" ? "This board is closed." : "This board isn't open yet."); return; }
+    if (state.selected.has(i)) state.selected.delete(i);
+    else if (state.selected.size >= 10) { toast("10 squares at a time, please."); return; }
+    else state.selected.add(i);
+    render();
+  }
+});
+
+$("#barClear").onclick = () => { state.selected.clear(); render(); };
+$("#barGo").onclick = () => {
+  const b = board();
+  const me = store.me;
+  const f = $("#checkoutForm");
+  f.firstName.value ||= me.firstName || "";
+  f.lastName.value ||= me.lastName || "";
+  f.phone.value ||= me.phone || "";
+  const n = state.selected.size;
+  $("#coSummary").textContent = `${b.name}: ${[...state.selected].sort((a, b) => a - b).map(squareLabel).join(", ")} · ${money(n * b.priceCents)}`;
+  $("#coSeller").textContent = `You'll pay ${SELLERS[seller]}.`;
+  $("#coErr").textContent = "";
+  $("#checkout").showModal();
+};
+
+$("#checkoutForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const btn = $("#coSubmit");
+  const body = {
+    boardId: state.boardId,
+    squares: [...state.selected],
+    firstName: f.firstName.value.trim(),
+    lastName: f.lastName.value.trim(),
+    phone: f.phone.value.trim(),
+    method: f.method.value,
+    seller,
+  };
+  if (!body.firstName || !body.lastName) return ($("#coErr").textContent = "Enter your first and last name.");
+  if (body.phone.replace(/\D/g, "").length < 10) return ($("#coErr").textContent = "Enter your 10-digit phone number.");
+  btn.disabled = true;
+  btn.textContent = "Holding…";
+  try {
+    const { order } = await api("/api/claim", { method: "POST", body });
+    store.me = { firstName: body.firstName, lastName: body.lastName, phone: body.phone };
+    store.addCode(order.code);
+    location.href = `/?order=${order.code}`;
+  } catch (err) {
+    $("#coErr").textContent = err.message;
+    if (err.taken) { err.taken.forEach((i) => state.selected.delete(i)); await load(); }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Hold my squares";
+  }
+});
+
+// ---------------- waitlist ----------------
+function openWaitlist() {
+  const me = store.me;
+  const f = $("#waitlistForm");
+  f.firstName.value ||= me.firstName || "";
+  f.lastName.value ||= me.lastName || "";
+  f.phone.value ||= me.phone || "";
+  $("#wErr").textContent = "";
+  $("#waitlistDlg").showModal();
+}
+$("#waitlistForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { firstName: f.firstName.value.trim(), lastName: f.lastName.value.trim(), phone: f.phone.value.trim(), squaresWanted: Number(f.squaresWanted.value), seller };
+  try {
+    const r = await api("/api/waitlist", { method: "POST", body });
+    store.me = { firstName: body.firstName, lastName: body.lastName, phone: body.phone };
+    $("#waitlistDlg").close();
+    toast(r.updated ? "Updated your waitlist spot." : "You're on the Board 2 waitlist. We'll text you when it opens.");
+  } catch (err) {
+    $("#wErr").textContent = err.message;
+  }
+});
+
+// ---------------- order page ----------------
+async function showOrder(code) {
+  $("#tabs").innerHTML = "";
+  let order;
+  try {
+    ({ order } = await api(`/api/order/${encodeURIComponent(code)}`));
+  } catch (e) {
+    $("#main").innerHTML = `<div class="banner bad">We couldn't find order ${esc(code)}.</div><p><a href="/">Back to the board</a></p>`;
+    return;
+  }
+  store.addCode(order.code);
+  const amt = money(order.amountCents);
+  const squares = `${order.squareLabels.join(", ")} on Board ${order.boardId}`;
+  let body = "";
+  if (order.status === "paid") {
+    body = `<div class="banner good"><strong>You're in, ${esc(order.firstName)}! ✅</strong><br>Payment received for ${squares}.</div>
+      <p class="small muted">Numbers are drawn once the board fills. Check back here or on the board during the game.</p>`;
+  } else if (order.status === "pending" && order.method === "venmo") {
+    body = `<div class="banner warn"><strong>Almost done: pay ${amt} on Venmo.</strong><br>${squares} are held for you (${timeLeft(order.expiresAt)}).</div>
+      ${order.venmoLink ? `<a class="btn big venmo" href="${esc(order.venmoLink)}">Pay ${amt} with Venmo</a>` : ""}
+      <ol class="steps small">
+        <li>Tap the button. Venmo opens with the amount and note filled in.</li>
+        <li><strong>Leave the note as is</strong>: it's how we match your payment: <code>${esc(order.venmoNote)}</code></li>
+        <li>This page turns green once your payment is verified (usually within a few minutes).</li>
+      </ol>
+      ${order.venmoUsername ? `<p class="small muted">Paying by hand? Send ${amt} to <strong>@${esc(order.venmoUsername)}</strong> with the note <strong>${esc(order.venmoNote)}</strong>.</p>` : ""}`;
+  } else if (order.status === "pending") {
+    body = `<div class="banner warn"><strong>Pay ${amt} cash to ${esc(order.sellerName)}.</strong><br>${squares} are held for you (${timeLeft(order.expiresAt)}). Once ${esc(order.sellerName)} has your cash, this page turns green.</div>`;
+  } else {
+    body = `<div class="banner bad"><strong>This hold has ended.</strong><br>${squares} went back on the board because they weren't paid in time. If you already paid, contact ${esc(order.sellerName)}.</div>`;
+  }
+  $("#main").innerHTML = `
+    <div class="card">
+      <div class="spread"><h2 style="margin:0">Order <span class="big-code">${esc(order.code)}</span></h2>
+        <span class="badge ${order.status === "paid" ? "paid" : order.status === "pending" ? "pending" : "danger"}">${order.status === "paid" ? "Paid" : order.status === "pending" ? "Unpaid" : "Ended"}</span></div>
+      ${body}
+      <p class="small muted">Bookmark this page to check your status. Ordered ${when(order.createdAt)}.</p>
+    </div>
+    <div class="card spread" id="w2" ${order.boardId !== 1 ? 'style="display:none"' : ""}>
+      <div><strong>Want a square on Board 2 too?</strong><div class="small muted">Get a text when it opens, plus first pick.</div></div>
+      <button class="btn ghost" id="joinWait">Join waitlist</button>
+    </div>
+    <p><a class="btn ghost" href="/">← Back to the board</a></p>`;
+  if (order.status === "pending") setTimeout(() => document.visibilityState === "visible" ? showOrder(code) : setTimeout(() => showOrder(code), 15000), 15000);
+}
+
+// ---------------- start ----------------
+const orderCode = params.get("order");
+if (orderCode) {
+  showOrder(orderCode.toUpperCase());
+} else {
+  loadMyOrders().then(() => state.data && render());
+  load();
+  setInterval(() => { if (document.visibilityState === "visible" && !$("#checkout").open) load(); }, 20000);
+}

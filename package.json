@@ -1,0 +1,16 @@
+{
+  "name": "superbowl-board",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "netlify dev",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@netlify/database": "^2.0.6",
+    "@netlify/functions": "^7.1.1"
+  },
+  "devDependencies": {
+    "@netlify/database-dev": "^1.0.2"
+  }
+}

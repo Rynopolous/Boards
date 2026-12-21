@@ -1,0 +1,387 @@
+import { $, $$, api, esc, gridHtml, money, phoneFmt, quarterTabs, scoreHtml, squareLabel, timeLeft, toast, when, QL } from "/common.js";
+
+const TABS = [
+  ["todo", "To do"],
+  ["venmo", "Venmo"],
+  ["boards", "Boards"],
+  ["waitlist", "Waitlist"],
+  ["game", "Game day"],
+  ["paid", "Paid & totals"],
+];
+const st = { data: null, tab: (location.hash.slice(1) || "todo"), filter: localStorage.getItem("sb_filter") || "all", quarter: {}, search: "" };
+
+function smsLink(phone, body) {
+  return `sms:+1${phone}?&body=${encodeURIComponent(body)}`;
+}
+const orderUrl = (o) => `${st.data.siteUrl}/?order=${o.code}`;
+const boardUrl = (boardId, seller) => `${st.data.siteUrl}/?board=${boardId}&s=${seller}`;
+const adminName = (id) => st.data.admins[id]?.name ?? id;
+
+async function load() {
+  try {
+    st.data = await api("/api/admin/state");
+  } catch (e) {
+    if (e.status === 401) return showLogin();
+    $("#main").innerHTML = `<div class="banner bad">${esc(e.message)}</div>`;
+    return;
+  }
+  $("#who").innerHTML = `${esc(adminName(st.data.me))} · <a href="#" id="logout" style="color:#fff">Log out</a>`;
+  render();
+}
+
+function showLogin() {
+  $("#main").innerHTML = "";
+  $("#loginDlg").showModal();
+}
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/admin/login", { method: "POST", body: { user: e.target.user.value, password: e.target.password.value } });
+    $("#loginDlg").close();
+    load();
+  } catch (err) {
+    $("#lErr").textContent = err.message;
+  }
+});
+
+async function act(path, body, okMsg) {
+  try {
+    const r = await api(`/api/admin/${path}`, { method: "POST", body });
+    if (okMsg) toast(okMsg);
+    await load();
+    return r;
+  } catch (e) {
+    if (e.needsForce && confirm(e.message)) return act(path, { ...body, force: true }, okMsg);
+    if (!e.needsForce) toast(e.message, true);
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------- render
+function render() {
+  const d = st.data;
+  const pending = d.orders.filter((o) => o.status === "pending");
+  const review = d.venmo.filter((v) => v.status === "unmatched");
+  const counts = { todo: pending.length, venmo: review.length, waitlist: d.waitlist.filter((w) => w.status === "waiting").length };
+  $("#tabs").innerHTML = TABS.map(([id, label]) => `<button class="tab" data-tab="${id}" aria-selected="${st.tab === id}">${label}${counts[id] ? ` <span class="badge ${id === "venmo" ? "danger" : "pending"}">${counts[id]}</span>` : ""}</button>`).join("");
+  const view = { todo: renderTodo, venmo: renderVenmo, boards: renderBoards, waitlist: renderWaitlist, game: renderGame, paid: renderPaid }[st.tab] ?? renderTodo;
+  $("#main").innerHTML = view();
+}
+
+function filterToggle() {
+  return `<div class="row small" style="margin:12px 0">Show:
+    ${["all", st.data.me].map((f) => `<button class="btn small ${st.filter === f ? "" : "ghost"}" data-filter="${f}">${f === "all" ? "Everyone's" : "Only mine"}</button>`).join("")}</div>`;
+}
+
+function orderCard(o) {
+  const reminder = `Hi ${o.firstName}, just a reminder your Super Bowl square${o.squares.length > 1 ? "s" : ""} (${o.squareLabels.join(", ")}, Board ${o.boardId}) ${o.method === "venmo" ? `still need payment: ${money(o.amountCents)} on Venmo. Pay here: ${orderUrl(o)}` : `are waiting on ${money(o.amountCents)} cash to ${o.sellerName}.`} The hold ends ${when(o.expiresAt)}.`;
+  const soon = new Date(o.expiresAt) - Date.now() < 12 * 36e5;
+  return `<div class="card">
+    <div class="spread"><strong>${esc(o.firstName)} ${esc(o.lastName)}</strong>
+      <span class="badge ${soon ? "danger" : "pending"}">${timeLeft(o.expiresAt)}</span></div>
+    <div class="small">Board ${o.boardId}: <strong>${o.squareLabels.join(", ")}</strong> · ${money(o.amountCents)} · ${o.method === "venmo" ? "Venmo" : "Cash"} to ${esc(o.sellerName)}</div>
+    <div class="small muted"><a href="tel:+1${o.phone}">${phoneFmt(o.phone)}</a> · code ${o.code} · ${when(o.createdAt)}${o.remindedAt ? " · reminder flagged" : ""}</div>
+    ${o.notes ? `<div class="small">📝 ${esc(o.notes)}</div>` : ""}
+    <div class="row" style="margin-top:10px">
+      ${o.method === "cash"
+        ? `<button class="btn green small" data-order="${o.id}" data-act="mark_paid" data-via="cash">Cash received</button>
+           <button class="btn ghost small" data-order="${o.id}" data-act="mark_paid" data-via="venmo">Paid on Venmo</button>`
+        : `<button class="btn green small" data-order="${o.id}" data-act="mark_paid" data-via="venmo">Venmo verified</button>
+           <button class="btn ghost small" data-order="${o.id}" data-act="mark_paid" data-via="cash">Paid cash</button>`}
+      <a class="btn ghost small" href="${smsLink(o.phone, reminder)}" data-order="${o.id}" data-remind>Text reminder</a>
+      <button class="btn ghost small" data-order="${o.id}" data-act="extend">+${st.data.holdHours}h</button>
+      <button class="btn ghost small" data-order="${o.id}" data-act="notes">Note</button>
+      <button class="btn danger small" data-order="${o.id}" data-act="release">Release</button>
+    </div>
+  </div>`;
+}
+
+function renderTodo() {
+  const d = st.data;
+  const pending = d.orders.filter((o) => o.status === "pending" && (st.filter === "all" || o.seller === st.filter)).sort((a, b) => new Date(a.expiresAt) - new Date(b.expiresAt));
+  const review = d.venmo.filter((v) => v.status === "unmatched");
+  const fullBoards = d.boards.filter((b) => b.counts.open === 0 && !b.numbers);
+  let h = "";
+  if (review.length) h += `<div class="banner bad"><strong>${review.length} Venmo payment${review.length > 1 ? "s" : ""} couldn't be matched.</strong> <a href="#venmo" data-tab="venmo">Review</a></div>`;
+  for (const b of fullBoards) h += `<div class="banner good"><strong>${esc(b.name)} is full</strong>${b.counts.pending ? `, with ${b.counts.pending} square(s) still unpaid` : ". Everything is paid: ready to draw numbers"}. <a href="#boards" data-tab="boards">Boards</a></div>`;
+  h += filterToggle();
+  h += pending.length ? pending.map(orderCard).join("") : `<div class="card muted">No unpaid squares. 🎉</div>`;
+  return h;
+}
+
+function renderVenmo() {
+  const d = st.data;
+  const pending = d.orders.filter((o) => o.status === "pending");
+  const byId = new Map([...d.orders, ...d.closedOrders].map((o) => [o.id, o]));
+  const opts = (sel) => pending.map((o) => `<option value="${o.id}" ${o.id === sel ? "selected" : ""}>${esc(o.firstName)} ${esc(o.lastName)} · ${o.code} · B${o.boardId} ${o.squareLabels.join(",")} · ${money(o.amountCents)}</option>`).join("");
+  const card = (v) => {
+    const matched = (v.matchedOrderIds || []).map((id) => byId.get(id)).filter(Boolean);
+    return `<div class="card">
+      <div class="spread"><strong>${esc(v.payerName)} paid ${esc(adminName(v.admin))} ${money(v.amountCents)}</strong>
+      <span class="badge ${v.status === "matched" ? "open" : v.status === "ignored" ? "closed" : "danger"}">${v.status}</span></div>
+      <div class="small muted">${when(v.receivedAt)} · ${esc(v.subject)}</div>
+      ${v.issue && v.status === "unmatched" ? `<div class="small" style="margin-top:6px">⚠️ ${esc(v.issue)}</div>` : ""}
+      ${matched.length ? `<div class="small" style="margin-top:6px">Paid for: ${matched.map((o) => `${esc(o.firstName)} ${esc(o.lastName)} (${o.code}, B${o.boardId} ${o.squareLabels.join(", ")})`).join("; ")} · ${v.matchedBy === "auto" ? "automatically" : `by ${esc(adminName(v.matchedBy))}`}</div>` : ""}
+      ${v.status === "unmatched" ? `
+        <label for="vsel${v.id}">Which unpaid order(s) does this cover?</label>
+        <select id="vsel${v.id}" multiple size="${Math.min(5, Math.max(2, pending.length))}">${opts(v.suggestedOrderId)}</select>
+        <div class="row" style="margin-top:8px">
+          <button class="btn green small" data-venmo="${v.id}" data-vact="apply">Apply payment</button>
+          <button class="btn ghost small" data-venmo="${v.id}" data-vact="ignore">Not for squares</button>
+        </div>` : v.status === "ignored" ? `<button class="btn ghost small" data-venmo="${v.id}" data-vact="unignore" style="margin-top:8px">Undo ignore</button>` : ""}
+    </div>`;
+  };
+  const review = d.venmo.filter((v) => v.status === "unmatched");
+  const rest = d.venmo.filter((v) => v.status !== "unmatched");
+  return `
+    <div class="banner info small">Payments arrive here from each admin's Gmail script. Ones with a matching order code and the right amount are marked paid automatically.</div>
+    <h3>Needs review (${review.length})</h3>${review.map(card).join("") || `<p class="muted small">Nothing to review.</p>`}
+    <h3>Recent</h3>${rest.map(card).join("") || `<p class="muted small">No Venmo payments received yet.</p>`}`;
+}
+
+function renderBoards() {
+  const d = st.data;
+  const teams = d.boards[0].teams;
+  return d.boards.map((b) => {
+    const q = st.quarter[b.id] ?? 1;
+    const links = Object.keys(d.admins).map((a) => {
+      const url = boardUrl(b.id, a);
+      return `<div class="spread small"><span>${esc(adminName(a))}'s link: <code>${esc(url)}</code></span>
+        <button class="btn ghost small" data-copy="${esc(url)}">Copy</button></div>`;
+    }).join("");
+    const actions = b.status === "locked" ? `<p class="small muted">Numbers drawn ${when(b.numbersDrawnAt)}. Sales are closed.</p>` : `
+      <div class="row">
+        ${b.status !== "open" ? `<button class="btn small" data-board="${b.id}" data-bact="open">Open to everyone</button>` : ""}
+        ${b.status !== "priority" ? `<button class="btn ghost small" data-board="${b.id}" data-bact="open_waitlist">Open to waitlist first</button>` : ""}
+        ${b.status !== "closed" ? `<button class="btn ghost small" data-board="${b.id}" data-bact="close">Stop sales</button>` : ""}
+        <button class="btn green small" data-board="${b.id}" data-bact="draw" ${b.counts.pending ? "disabled title='Resolve unpaid squares first'" : ""}>Draw numbers</button>
+      </div>`;
+    const stText = { open: "Open to everyone", priority: `Waitlist only until ${b.priorityUntil ? when(b.priorityUntil) : ""}`, closed: "Not selling", locked: "Numbers drawn" }[b.status];
+    return `<div class="card">
+      <div class="spread"><h2 style="margin:0">${esc(b.name)}</h2><span class="badge ${b.status}">${stText}</span></div>
+      <p class="small">${b.counts.paid} paid · ${b.counts.pending} unpaid · ${b.counts.open} open · collected ${money(b.counts.paid * b.priceCents)}</p>
+      ${actions}
+      <h3>Links to text out</h3>${links}
+      ${quarterTabs(b, q).replaceAll("data-q=", `data-bq="${b.id}" data-q=`)}
+      ${gridHtml(b, { quarter: q, admin: true })}
+    </div>`;
+  }).join("") + `
+    <div class="card">
+      <h2>Teams</h2>
+      <p class="small muted">Fill in after the conference championships. Columns are AFC, rows are NFC, on both boards.</p>
+      <form id="teamsForm" class="two">
+        <div><label for="tafc">AFC team</label><input id="tafc" name="afc" type="text" value="${esc(teams.afc === "AFC" ? "" : teams.afc)}" placeholder="AFC"></div>
+        <div><label for="tnfc">NFC team</label><input id="tnfc" name="nfc" type="text" value="${esc(teams.nfc === "NFC" ? "" : teams.nfc)}" placeholder="NFC"></div>
+        <button class="btn small" type="submit">Save teams</button>
+      </form>
+    </div>`;
+}
+
+function renderWaitlist() {
+  const d = st.data;
+  const b2 = d.boards.find((b) => b.id === 2);
+  const list = d.waitlist;
+  const rows = list.map((w) => {
+    const msg = `Hi ${w.firstName}! Board 2 for Super Bowl squares is open, and waitlist folks get first pick. Grab your square${w.squaresWanted > 1 ? "s" : ""} here: ${boardUrl(2, w.seller)}`;
+    return `<tr>
+      <td><strong>${esc(w.firstName)} ${esc(w.lastName)}</strong><div class="small muted">${phoneFmt(w.phone)} · via ${esc(adminName(w.seller))}</div></td>
+      <td class="num">${w.squaresWanted}</td>
+      <td><span class="badge ${w.status === "bought" ? "paid" : w.status === "notified" ? "open" : "pending"}">${w.status}</span></td>
+      <td class="num"><a class="btn ghost small" href="${smsLink(w.phone, msg)}" data-wait="${w.id}" data-wact="notified">Text</a>
+        <button class="btn danger small" data-wait="${w.id}" data-wact="remove">✕</button></td></tr>`;
+  }).join("");
+  const phones = list.filter((w) => w.status !== "bought").map((w) => phoneFmt(w.phone)).join(", ");
+  const total = list.reduce((s, w) => s + w.squaresWanted, 0);
+  return `
+    <div class="banner ${b2?.status === "closed" ? "info" : "good"} small">Board 2 is <strong>${b2?.status === "closed" ? "not open yet" : b2?.status === "priority" ? "open to the waitlist" : "open"}</strong>. Open it on the Boards tab (pick "Open to waitlist first"), then text everyone here.</div>
+    <div class="card">
+      <div class="spread"><h2 style="margin:0">Waitlist (${list.length} people, ${total} squares)</h2>
+      ${phones ? `<button class="btn ghost small" data-copy="${esc(phones)}">Copy all numbers</button>` : ""}</div>
+      ${list.length ? `<table><thead><tr><th>Who</th><th class="num">Wants</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="muted small">Nobody yet.</p>`}
+    </div>`;
+}
+
+function renderGame() {
+  const d = st.data;
+  const g = d.game;
+  const s = g.state;
+  const b0 = d.boards[0];
+  const undrawn = d.boards.filter((b) => !b.numbers && (b.counts.paid > 0));
+  const pts = (team) => [6, 3, 2, 1].map((p) => `<button class="btn ${team === "afc" ? "" : "green"}" data-score="${team}" data-pts="${p}" ${!s.started || s.finished ? "disabled" : ""}>+${p}</button>`).join("");
+  const sentSet = new Set(d.payoutsSent.map((p) => `${p.boardId}:${p.eventId}`));
+  const byId = new Map(d.orders.map((o) => [o.id, o]));
+  const payoutTables = d.boards.filter((b) => b.counts.paid > 0).map((b) => {
+    const lines = b.payouts.lines;
+    const rows = lines.map((l) => {
+      const o = l.owner?.orderId ? byId.get(l.owner.orderId) : null;
+      const key = `${b.id}:${l.eventId}`;
+      const what = l.type === "quarter" ? { 1: "End Q1", 2: "Halftime", 3: "End Q3" }[l.quarter] : l.type === "start" ? "Kickoff" : l.type === "final" ? "FINAL" : "Score";
+      return `<tr class="${l.type === "quarter" || l.type === "final" ? "won" : ""}">
+        <td>${QL[l.quarter]} ${what}</td><td class="num">${l.afc}–${l.nfc}</td>
+        <td>${l.squareIdx == null ? "–" : squareLabel(l.squareIdx)}</td>
+        <td>${o ? `${esc(o.firstName)} ${esc(o.lastName)}<div class="small"><a href="tel:+1${o.phone}">${phoneFmt(o.phone)}</a></div>` : l.squareIdx == null ? '<span class="muted">not drawn</span>' : '<span class="muted">unsold → final</span>'}</td>
+        <td class="num">${money(l.amountCents)}</td>
+        <td>${o ? `<label class="small" style="margin:0;font-weight:400"><input type="checkbox" data-sent="${key}" ${sentSet.has(key) ? "checked" : ""}> paid</label>` : ""}</td></tr>`;
+    }).join("");
+    const owed = lines.filter((l) => l.owner && !sentSet.has(`${b.id}:${l.eventId}`)).reduce((t, l) => t + l.amountCents, 0);
+    return `<div class="card"><div class="spread"><h2 style="margin:0">${esc(b.name)} payouts</h2><span class="small">Pot ${money(b.payouts.potCents)} · still owed ${money(owed)}</span></div>
+      ${lines.length ? `<table><thead><tr><th>When</th><th class="num">Score</th><th>Sq</th><th>Winner</th><th class="num">Pays</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="small muted">No payouts yet.</p>`}
+      ${s.started && !s.finished ? `<p class="small muted">Final if it ended now: ${money(b.payouts.projectedFinalCents)}${b.payouts.rolledToFinalCents ? ` (includes ${money(b.payouts.rolledToFinalCents)} from unsold squares)` : ""}</p>` : ""}
+    </div>`;
+  }).join("");
+
+  return `
+    ${undrawn.length ? `<div class="banner warn small">Numbers aren't drawn yet for ${undrawn.map((b) => esc(b.name)).join(" and ")}. Draw them on the Boards tab before kickoff.</div>` : ""}
+    <div class="card">
+      ${scoreHtml(b0, g)}
+      ${!s.started ? `<button class="btn big green" data-game="start" style="margin-top:12px">Kickoff: start game at 0-0</button><p class="small muted">This records the 0-0 score change, which pays the Q1 0/0 square.</p>` : ""}
+      <h3>${esc(b0.teams.afc)} scores</h3><div class="row">${pts("afc")}</div>
+      <h3>${esc(b0.teams.nfc)} scores</h3><div class="row">${pts("nfc")}</div>
+      <p class="small muted">Enter a touchdown as +6, then the extra point (+1) or 2-point try (+2) as its own score change. A missed PAT is nothing. Safety = +2.</p>
+      <div class="row" style="margin-top:10px">
+        ${s.started && !s.finished && s.quarter < 4 ? `<button class="btn" data-game="end_quarter">End of ${QL[s.quarter]}${s.quarter === 2 ? " (halftime)" : ""}</button>` : ""}
+        ${s.started && !s.finished && s.quarter === 4 && s.afc === s.nfc ? `<button class="btn" data-game="overtime">Tied: start overtime</button>` : ""}
+        ${s.started && !s.finished && s.quarter >= 4 ? `<button class="btn green" data-game="final">Final score</button>` : ""}
+        ${g.events.length ? `<button class="btn danger" data-game="undo">Undo last</button>` : ""}
+      </div>
+      <p class="small muted">Score overturned by replay or a penalty? Tap <strong>Undo last</strong>, which takes it out as if it never happened.</p>
+      <details><summary class="small">Score log (${g.events.length})</summary>
+        <table><tbody>${g.events.slice().reverse().map((e) => `<tr><td>${QL[e.quarter]}</td><td>${esc(e.label || e.kind)}</td><td class="num">${e.afc}–${e.nfc}</td><td class="small muted">${when(e.at)}</td></tr>`).join("")}</tbody></table>
+      </details>
+    </div>
+    ${payoutTables}`;
+}
+
+function renderPaid() {
+  const d = st.data;
+  const paid = d.orders.filter((o) => o.status === "paid");
+  const sum = {};
+  for (const o of paid) {
+    const k = `${o.seller}|${o.paidVia === "cash" ? "cash" : "venmo"}`;
+    sum[k] = (sum[k] || 0) + o.amountCents;
+  }
+  const totals = Object.keys(d.admins).map((a) => `<tr><td>${esc(adminName(a))}</td><td class="num">${money(sum[`${a}|venmo`] || 0)}</td><td class="num">${money(sum[`${a}|cash`] || 0)}</td><td class="num"><strong>${money((sum[`${a}|venmo`] || 0) + (sum[`${a}|cash`] || 0))}</strong></td></tr>`).join("");
+  const term = st.search.toLowerCase();
+  const list = paid.filter((o) => !term || `${o.firstName} ${o.lastName} ${o.phone} ${o.code} ${o.squareLabels.join(" ")}`.toLowerCase().includes(term));
+  const closed = d.closedOrders;
+  return `
+    <div class="card"><h2>Money collected</h2>
+      <table><thead><tr><th>Sold by</th><th class="num">Venmo</th><th class="num">Cash</th><th class="num">Total</th></tr></thead><tbody>${totals}</tbody></table>
+      <p class="small muted">Use this to settle up between you before the game.</p></div>
+    <div class="card"><div class="spread"><h2 style="margin:0">Paid squares (${paid.reduce((s, o) => s + o.squares.length, 0)})</h2>
+      <input type="text" id="search" placeholder="Search name, phone, square" value="${esc(st.search)}" style="max-width:240px"></div>
+      <table><thead><tr><th>Who</th><th>Squares</th><th>How</th><th></th></tr></thead><tbody>
+      ${list.map((o) => `<tr><td><strong>${esc(o.firstName)} ${esc(o.lastName)}</strong><div class="small muted">${phoneFmt(o.phone)} · ${o.code}</div></td>
+        <td>B${o.boardId} ${o.squareLabels.join(", ")}<div class="small muted">${money(o.amountCents)}</div></td>
+        <td class="small">${o.paidVia === "cash" ? "Cash" : o.paidVia === "venmo_auto" ? "Venmo (auto)" : "Venmo"} to ${esc(o.sellerName)}<div class="muted">${esc(o.verifiedBy || "")}</div></td>
+        <td class="num"><button class="btn ghost small" data-order="${o.id}" data-act="unmark_paid">Unpaid</button>
+          <button class="btn danger small" data-order="${o.id}" data-act="refund">Refund</button></td></tr>`).join("")}
+      </tbody></table></div>
+    ${closed.length ? `<div class="card"><details><summary>Released & refunded (${closed.length})</summary><table><tbody>
+      ${closed.map((o) => `<tr><td>${esc(o.firstName)} ${esc(o.lastName)}<div class="small muted">${phoneFmt(o.phone)}</div></td><td>B${o.boardId} ${o.squareLabels.join(", ")}</td><td class="small">${esc(o.releasedReason || o.status)}<div class="muted">${o.releasedAt ? when(o.releasedAt) : ""}</div></td>
+        <td class="num">${o.status === "released" ? `<button class="btn ghost small" data-order="${o.id}" data-act="mark_paid" data-via="${o.method}">They paid</button>` : ""}</td></tr>`).join("")}
+    </tbody></table></details></div>` : ""}`;
+}
+
+// ---------------------------------------------------------------- events
+document.addEventListener("click", async (e) => {
+  const t = e.target;
+  if (t.closest("#logout")) { e.preventDefault(); await api("/api/admin/logout", { method: "POST", body: {} }); location.reload(); return; }
+  const tab = t.closest("[data-tab]");
+  if (tab) { e.preventDefault(); st.tab = tab.dataset.tab; location.hash = st.tab; render(); return; }
+  const f = t.closest("[data-filter]");
+  if (f) { st.filter = f.dataset.filter; localStorage.setItem("sb_filter", st.filter); render(); return; }
+  const copy = t.closest("[data-copy]");
+  if (copy) { await navigator.clipboard.writeText(copy.dataset.copy).then(() => toast("Copied"), () => prompt("Copy this:", copy.dataset.copy)); return; }
+  const bq = t.closest("[data-bq]");
+  if (bq) { st.quarter[bq.dataset.bq] = Number(bq.dataset.q); render(); return; }
+
+  const remind = t.closest("[data-remind]");
+  if (remind) { api("/api/admin/order", { method: "POST", body: { orderId: Number(remind.dataset.order), action: "reminded" } }).catch(() => {}); return; }
+
+  const ob = t.closest("[data-act]");
+  if (ob) {
+    const orderId = Number(ob.dataset.order);
+    const action = ob.dataset.act;
+    const o = [...st.data.orders, ...st.data.closedOrders].find((x) => x.id === orderId);
+    if (action === "release" && !confirm(`Release ${o.firstName} ${o.lastName}'s squares (${o.squareLabels.join(", ")}) back to the board?`)) return;
+    if (action === "refund" && !confirm(`Refund ${o.firstName} ${o.lastName}? Their squares go back on the board. Send the money back yourself.`)) return;
+    if (action === "unmark_paid" && !confirm(`Mark ${o.firstName} ${o.lastName} as unpaid again?`)) return;
+    let notes;
+    if (action === "notes") { notes = prompt("Note for this order:", o.notes || ""); if (notes == null) return; }
+    const msg = { mark_paid: `${o.firstName} marked paid`, extend: "Hold extended", release: "Released", refund: "Refunded", unmark_paid: "Marked unpaid", notes: "Saved" }[action];
+    act("order", { orderId, action, via: ob.dataset.via, notes }, msg).catch(() => {});
+    return;
+  }
+
+  const vb = t.closest("[data-vact]");
+  if (vb) {
+    const id = Number(vb.dataset.venmo);
+    const orderIds = vb.dataset.vact === "apply" ? [...$(`#vsel${id}`).selectedOptions].map((x) => Number(x.value)) : undefined;
+    if (vb.dataset.vact === "apply" && !orderIds.length) return toast("Pick the order(s) first.", true);
+    act("venmo", { paymentId: id, action: vb.dataset.vact, orderIds }, "Saved").catch(() => {});
+    return;
+  }
+
+  const bb = t.closest("[data-bact]");
+  if (bb) {
+    const boardId = Number(bb.dataset.board);
+    const action = bb.dataset.bact;
+    const b = st.data.boards.find((x) => x.id === boardId);
+    let hours;
+    if (action === "open_waitlist") { hours = prompt("How many hours should waitlist people get first pick?", "24"); if (hours == null) return; }
+    if (action === "draw" && !confirm(`Draw ${b.name}'s numbers now? This locks the board: no more sales, and the numbers can't be redrawn. Tip: do it on a screen share or video so everyone sees it.`)) return;
+    act("board", { boardId, action, hours }, { open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!" }[action]).catch(() => {});
+    return;
+  }
+
+  const sc = t.closest("[data-score]");
+  if (sc) { act("score", { action: "add", team: sc.dataset.score, points: Number(sc.dataset.pts) }, `+${sc.dataset.pts} ${sc.dataset.score.toUpperCase()}`).catch(() => {}); return; }
+  const gm = t.closest("[data-game]");
+  if (gm) {
+    const action = gm.dataset.game;
+    if (action === "undo" && !confirm("Undo the last entry? Use this when a score is overturned or entered by mistake.")) return;
+    if (action === "final" && !confirm(`Record the final score?`)) return;
+    act("score", { action }, { start: "Game on: 0-0 recorded", end_quarter: "Quarter ended", overtime: "Overtime", final: "Final recorded", undo: "Undone" }[action]).catch(() => {});
+    return;
+  }
+  const cell = t.closest(".sq");
+  if (cell && st.data) {
+    const card = cell.closest(".card");
+    const sq = [...$$(".grid", document)].indexOf(cell.closest(".grid"));
+    const b = st.data.boards[sq];
+    const s = b?.squares[Number(cell.dataset.i)];
+    if (s && s.o) {
+      const o = st.data.orders.find((x) => x.id === s.o);
+      toast(`${squareLabel(Number(cell.dataset.i))}: ${o.firstName} ${o.lastName} · ${phoneFmt(o.phone)} · ${o.status}`);
+    } else if (s) toast(`${squareLabel(Number(cell.dataset.i))}: open`);
+  }
+});
+
+document.addEventListener("change", (e) => {
+  const s = e.target.closest("[data-sent]");
+  if (s) {
+    const [boardId, eventId] = s.dataset.sent.split(":").map(Number);
+    act("payout", { boardId, eventId, sent: s.checked }, s.checked ? "Marked paid out" : "Unmarked").catch(() => {});
+  }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "search") {
+    st.search = e.target.value;
+    const pos = e.target.selectionStart;
+    render();
+    const el = $("#search"); el.focus(); el.setSelectionRange(pos, pos);
+  }
+});
+document.addEventListener("submit", (e) => {
+  if (e.target.id === "teamsForm") {
+    e.preventDefault();
+    act("board", { action: "teams", afc: e.target.afc.value, nfc: e.target.nfc.value }, "Teams saved").catch(() => {});
+  }
+});
+
+load();
+setInterval(() => {
+  const busy = document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+  if (document.visibilityState === "visible" && !busy && st.data) load();
+}, 20000);

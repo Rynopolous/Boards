@@ -1,0 +1,124 @@
+// End-to-end API walk-through against a running local server (node tools/local-server.mjs).
+import assert from "node:assert/strict";
+const B = process.env.BASE || "http://localhost:8888";
+let cookie = "";
+async function call(path, body, { method } = {}) {
+  const res = await fetch(B + path, {
+    method: method || (body ? "POST" : "GET"),
+    headers: { ...(body ? { "content-type": "application/json" } : {}), cookie, ...(body?._auth ? { authorization: body._auth } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const sc = res.headers.get("set-cookie");
+  if (sc) cookie = sc.split(";")[0];
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+const person = (i) => ({ firstName: `P${i}`, lastName: "Tester", phone: `612555${String(1000 + i)}` });
+
+// claim + conflict
+let r = await call("/api/claim", { boardId: 1, squares: [0, 1], ...person(1), method: "venmo", seller: "ryan" });
+assert.equal(r.status, 201, JSON.stringify(r.data));
+const o1 = r.data.order;
+assert.equal(o1.amountCents, 20000);
+assert.match(o1.venmoLink, /recipients=ryan-test/);
+r = await call("/api/claim", { boardId: 1, squares: [1, 2], ...person(2), method: "cash", seller: "brock" });
+assert.equal(r.status, 409); assert.deepEqual(r.data.taken, [1]);
+r = await call("/api/claim", { boardId: 2, squares: [5], ...person(2), method: "cash", seller: "brock" });
+assert.equal(r.status, 409, "board 2 closed");
+r = await call("/api/claim", { boardId: 1, squares: [2], firstName: "x", lastName: "y", phone: "123", method: "cash" });
+assert.equal(r.status, 400);
+console.log("✓ claims and conflicts");
+
+// Concurrency: 5 people race for the same square
+const race = await Promise.all([10, 11, 12, 13, 14].map((i) => call("/api/claim", { boardId: 1, squares: [50], ...person(i), method: "cash" })));
+assert.equal(race.filter((x) => x.status === 201).length, 1, "exactly one wins the race");
+console.log("✓ race for one square: one winner");
+
+// Venmo webhook
+const auth = "Bearer ryan-webhook-secret-123456";
+r = await call("/api/venmo-email", { _auth: "Bearer wrong", admin: "ryan", messageId: "m0", subject: "A paid you $1.00", body: "" });
+assert.equal(r.status, 403);
+r = await call("/api/venmo-email", { _auth: auth, admin: "ryan", messageId: "m1", subject: "P1 Tester paid you $200.00", body: `Note: ${o1.venmoNote}` });
+assert.deepEqual(r.data.matched, [o1.code]);
+r = await call("/api/venmo-email", { _auth: auth, admin: "ryan", messageId: "m1", subject: "P1 Tester paid you $200.00", body: `Note: ${o1.venmoNote}` });
+assert.equal(r.data.duplicate, true);
+r = await call(`/api/order/${o1.code}`);
+assert.equal(r.data.order.status, "paid");
+r = await call("/api/venmo-email", { _auth: auth, admin: "ryan", messageId: "m2", subject: "Random Person paid you $100.00", body: "for squares" });
+assert.match(r.data.issue, /No order code/);
+console.log("✓ venmo auto-match, duplicate, unmatched");
+
+// Waitlist
+r = await call("/api/waitlist", { ...person(20), squaresWanted: 2, seller: "brock" });
+assert.equal(r.status, 201);
+
+// Admin
+r = await call("/api/admin/state");
+assert.equal(r.status, 401);
+r = await call("/api/admin/login", { user: "ryan", password: "nope" });
+assert.equal(r.status, 401);
+r = await call("/api/admin/login", { user: "ryan", password: "ryanpass123" });
+assert.equal(r.status, 200);
+r = await call("/api/admin/state");
+assert.equal(r.status, 200);
+const st = r.data;
+assert.equal(st.venmo.filter((v) => v.status === "unmatched").length, 1);
+assert.equal(st.waitlist.length, 1);
+
+// Fill board 1: everyone else buys cash, admin marks paid.
+const open = st.boards[0].squares.map((s, i) => (s.s === "open" ? i : -1)).filter((i) => i >= 0);
+let n = 100;
+for (let k = 0; k < open.length; k += 10) {
+  const chunk = open.slice(k, k + 10);
+  r = await call("/api/claim", { boardId: 1, squares: chunk, ...person(n++), method: "cash", seller: "brock" });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+}
+r = await call("/api/admin/state");
+assert.equal(r.data.boards[0].counts.open, 0);
+r = await call("/api/admin/board", { boardId: 1, action: "draw" });
+assert.equal(r.status, 409, "can't draw with unpaid");
+for (const o of r.data && (await call("/api/admin/state")).data.orders.filter((o) => o.status === "pending")) {
+  const x = await call("/api/admin/order", { orderId: o.id, action: "mark_paid", via: "cash" });
+  assert.equal(x.status, 200);
+}
+r = await call("/api/admin/board", { boardId: 1, action: "draw" });
+assert.equal(r.status, 200, JSON.stringify(r.data));
+r = await call("/api/claim", { boardId: 1, squares: [3], ...person(999), method: "cash" });
+assert.equal(r.status, 409);
+console.log("✓ board filled, paid, numbers drawn & locked");
+
+// Board 2: waitlist first
+r = await call("/api/admin/board", { boardId: 2, action: "open_waitlist", hours: 24 });
+assert.equal(r.status, 200);
+r = await call("/api/claim", { boardId: 2, squares: [0], ...person(500), method: "cash" });
+assert.equal(r.status, 409, "not on waitlist");
+r = await call("/api/claim", { boardId: 2, squares: [0, 1], ...person(20), method: "venmo", seller: "brock" });
+assert.equal(r.status, 201, "waitlist person can buy");
+assert.match(r.data.order.venmoLink, /recipients=brock-test/);
+console.log("✓ board 2 waitlist priority");
+
+// Game: 0-0, TD+PAT, end Q1, overturned FG, halftime, Q3 end, safety, final
+const g = async (body) => { const x = await call("/api/admin/score", body); assert.equal(x.status, 200, JSON.stringify(x.data)); };
+await g({ action: "start" });
+await g({ action: "add", team: "afc", points: 6 });
+await g({ action: "add", team: "afc", points: 1 });
+await g({ action: "end_quarter" });
+await g({ action: "add", team: "nfc", points: 3 });
+await g({ action: "undo" }); // overturned
+await g({ action: "add", team: "nfc", points: 3 });
+await g({ action: "end_quarter" });
+await g({ action: "end_quarter" });
+await g({ action: "add", team: "nfc", points: 2 });
+await g({ action: "final" });
+r = await call("/api/boards");
+const p = r.data.boards[0].payouts;
+const total = p.lines.reduce((s, l) => s + l.amountCents, 0);
+assert.equal(total, 1000000, "board 1 pays out exactly $10,000");
+assert.equal(p.lines.filter((l) => l.type === "start" || l.type === "change").length, 5);
+assert.equal(p.lines.find((l) => l.type === "final").amountCents, 1000000 - 500000 - 50000);
+assert.ok(p.lines.every((l) => l.owner), "every square sold so every line has a winner");
+console.log("✓ game: 5 score changes ($500), quarters $5,000, final $4,500 = $10,000");
+assert.equal(r.data.boards[1].payouts.lines.every((l) => l.squareIdx === null), true, "board 2 undrawn → no winners");
+
+// Housekeeping: expire a hold
+r = await call("/api/admin/state");
+console.log("✓ all API checks passed");
