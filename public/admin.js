@@ -36,7 +36,8 @@ function smsLink(phone, body) {
   return `sms:+1${phone}?&body=${encodeURIComponent(body)}`;
 }
 const orderUrl = (o) => `${st.data.siteUrl}/?order=${o.code}`;
-const boardUrl = (boardId, seller) => `${st.data.siteUrl}/?board=${boardId}&s=${seller}`;
+// Share link: shows a preview for that board in text messages, then opens the site on it.
+const boardUrl = (boardId, seller) => `${st.data.siteUrl}/b/${boardId}/${seller}`;
 const adminName = (id) => st.data.admins[id]?.name ?? id;
 
 async function load() {
@@ -289,8 +290,11 @@ function renderBoards() {
     const q = st.quarter[b.id] ?? 1;
     const links = [d.me].filter((a) => d.admins[a]).map((a) => {
       const url = boardUrl(b.id, a);
+      const g = d.games.find((x) => x.id === b.gameId);
+      const tbd = ["AFC", "NFC", "TBD"].includes(b.teams.afc);
+      const msg = `${b.name} squares are open! ${money(b.priceCents)} a square${tbd ? "" : `, ${b.teams.afc} vs ${b.teams.nfc}`}${g?.startsAt ? `, kickoff ${kickoff(g.startsAt)}` : ""}. Pick yours here: ${url}`;
       return `<div class="spread small"><span>Your link: <code>${esc(url)}</code></span>
-        <button class="btn ghost small" data-copy="${esc(url)}">Copy</button></div>`;
+        <span class="row"><button class="btn ghost small" data-copy="${esc(url)}">Copy link</button><button class="btn small" data-copy="${esc(msg)}">Copy text message</button></span></div>`;
     }).join("");
     const actions = b.status === "locked" ? `<p class="small muted">Numbers drawn ${when(b.numbersDrawnAt)}. Sales are closed.</p>` : `
       <div class="row">

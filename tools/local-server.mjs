@@ -34,14 +34,14 @@ class Pattern {
   }
 }
 const fns = [];
-for (const name of ["boards", "claim", "order", "waitlist", "admin", "venmo-email", "hourly"]) {
+for (const name of ["boards", "claim", "order", "waitlist", "admin", "venmo-email", "hourly", "share"]) {
   const mod = await import(join(root, "netlify/functions", `${name}.mjs`));
   const paths = [].concat(mod.config?.path ?? []);
   for (const p of paths) fns.push({ name, pattern: new Pattern(p), handler: mod.default });
   if (name === "hourly") fns.push({ name, pattern: new Pattern("/__hourly"), handler: mod.default });
 }
 
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".png": "image/png" };
 
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${port}`);
