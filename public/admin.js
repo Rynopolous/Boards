@@ -285,7 +285,9 @@ function renderBoards() {
   const d = st.data;
   const sbBoards = d.boards.filter((b) => b.gameId === 1);
   const teams = (sbBoards[0] ?? d.boards[0]).teams;
-  const visible = d.boards.filter((b) => !b.hidden);
+  // Soonest kickoff first; games with no time yet go last; boards for the same game stay in order (#1, #2…).
+  const kick = (b) => { const t = d.games.find((x) => x.id === b.gameId)?.startsAt; return t ? new Date(t).getTime() : 8.64e15; };
+  const visible = d.boards.filter((b) => !b.hidden).sort((a, b) => kick(a) - kick(b) || a.id - b.id);
   const hidden = d.boards.filter((b) => b.hidden);
   return newBoardCard() + visible.map((b) => {
     const q = st.quarter[b.id] ?? 1;
