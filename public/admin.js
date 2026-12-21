@@ -55,6 +55,9 @@ async function load() {
 
 function showLogin() {
   $("#main").innerHTML = "";
+  // admin.html?u=brock picks Brock in "Who are you?" so his sign-in link is ready to go.
+  const u = new URLSearchParams(location.search).get("u")?.toLowerCase();
+  if (u && [...$("#lu").options].some((o) => o.value === u)) $("#lu").value = u;
   $("#loginDlg").showModal();
 }
 $("#loginForm").addEventListener("submit", async (e) => {
