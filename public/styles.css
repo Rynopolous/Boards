@@ -214,3 +214,9 @@ details summary { cursor: pointer; font-weight: 600; }
 .grid.s5 .hdr { font-size: clamp(.8rem, 3.4vw, 1.05rem); }
 .grid.all.s5 .hdr { font-size: clamp(.55rem, 2.2vw, .8rem); }
 .dsep { opacity: .55; margin: 0 1px; }
+
+/* Boards tab: collapsible board cards */
+details.boardmore > summary { cursor: pointer; color: var(--field); font-weight: 600; padding: 8px 0 2px; list-style: none; }
+details.boardmore > summary::before { content: "▸ "; }
+details.boardmore[open] > summary::before { content: "▾ "; }
+details.boardmore > summary::-webkit-details-marker { display: none; }

@@ -11,6 +11,7 @@ const TABS = [
 const st = {
   data: null, tab: (location.hash.slice(1) || "todo"), filter: localStorage.getItem("sb_filter") || "all", quarter: {}, search: "",
   schedule: null, scheduleErr: "", gameId: null,
+  expanded: (() => { try { return JSON.parse(localStorage.getItem("sb_expanded")) || {}; } catch { return {}; } })(), // Boards tab: which boards are opened up
   nb: { open: false, espnId: "", name: "", size: "25", price: "20", perScore: "0", q1: "20", q2: "30", q3: "20" }, // new-board form, kept across refreshes
 };
 
@@ -310,13 +311,15 @@ function renderBoards() {
     return `<div class="card">
       <div class="spread"><h2 style="margin:0">${esc(b.name)} <button class="btn ghost small" data-board="${b.id}" data-bact="rename" title="Rename">Rename</button></h2><span class="badge ${b.status}">${stText}</span></div>
       <p class="small muted" style="margin:2px 0">${meta}</p>
-      <p class="small">${b.counts.paid} paid · ${b.counts.pending} unpaid · ${b.counts.open} open · collected ${money(b.counts.paid * b.priceCents)}</p>
+      <p class="small" style="margin-bottom:0">${b.counts.paid} paid · ${b.counts.pending} unpaid · ${b.counts.open} open · collected ${money(b.counts.paid * b.priceCents)}</p>
+      <details class="boardmore" data-expand="${b.id}" ${st.expanded[b.id] ? "open" : ""}><summary class="small">${st.expanded[b.id] ? "Hide" : "Show"} buttons, link and board</summary>
       ${actions}
       <h3>Your link to text out</h3>${links}
       ${quarterTabs(b, q).replaceAll("data-q=", `data-bq="${b.id}" data-q=`)}
       ${gridHtml(b, { quarter: q, admin: true })}
       <p class="small" style="margin-top:8px"><button class="btn ghost small" data-board="${b.id}" data-bact="hide">Archive</button> <span class="muted">Takes it off the public page and keeps it under Archived boards (admins only).</span>
         ${b.counts.paid + b.counts.pending === 0 ? `<button class="btn danger small" data-board="${b.id}" data-bact="delete">Delete</button>` : ""}</p>
+      </details>
     </div>`;
   }).join("") + pastBoards(hidden) + (!visible.some((b) => b.gameId === 1) ? "" : `
     <div class="card">
@@ -575,6 +578,14 @@ function saveNb(e) {
 }
 document.addEventListener("toggle", (e) => {
   if (e.target.id === "nbDetails") { st.nb.open = e.target.open; if (st.nb.open) loadSchedule(); }
+  const ex = e.target.dataset?.expand;
+  if (ex) {
+    if (!!st.expanded[ex] === e.target.open) return;
+    if (e.target.open) st.expanded[ex] = true; else delete st.expanded[ex];
+    try { localStorage.setItem("sb_expanded", JSON.stringify(st.expanded)); } catch {}
+    const s = e.target.querySelector("summary");
+    if (s) s.textContent = `${e.target.open ? "Hide" : "Show"} buttons, link and board`;
+  }
 }, true);
 document.addEventListener("input", (e) => {
   if (saveNb(e)) {
