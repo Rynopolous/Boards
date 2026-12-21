@@ -281,6 +281,9 @@ function pastBoards(hidden) {
   }).join("");
 }
 
+// Phones and tablets (touch screen): show a "Text it" button that opens Messages with the text filled in.
+const isPhone = () => matchMedia("(pointer: coarse)").matches;
+
 function renderBoards() {
   const d = st.data;
   const sbBoards = d.boards.filter((b) => b.gameId === 1);
@@ -297,7 +300,7 @@ function renderBoards() {
       const tbd = ["AFC", "NFC", "TBD"].includes(b.teams.afc);
       const msg = `${b.name} squares are open! ${money(b.priceCents)} a square${tbd ? "" : `, ${b.teams.afc} vs ${b.teams.nfc}`}${g?.startsAt ? `, kickoff ${kickoff(g.startsAt)}` : ""}. Pick yours here: ${url}`;
       return `<div class="spread small"><span>Your link: <code>${esc(url)}</code></span>
-        <span class="row"><button class="btn ghost small" data-copy="${esc(url)}">Copy link</button><button class="btn small" data-copy="${esc(msg)}">Copy text message</button></span></div>`;
+        <span class="row"><button class="btn ghost small" data-copy="${esc(url)}">Copy link</button>${isPhone() ? `<a class="btn small" href="${esc(`sms:?&body=${encodeURIComponent(msg)}`)}">Text it</a>` : ""}<button class="btn ${isPhone() ? "ghost " : ""}small" data-copy="${esc(msg)}">Copy text message</button></span></div>`;
     }).join("");
     const actions = b.status === "locked" ? `<p class="small muted">Numbers drawn ${when(b.numbersDrawnAt)}. Sales are closed.</p>` : `
       <div class="row">
