@@ -47,13 +47,20 @@ export default handle(async (req, context) => {
 <meta property="og:description" content="${esc(desc)}">
 <meta property="og:url" content="${esc(`${site}/b/${boardId}/${seller}`)}">
 <meta property="og:image" content="${esc(`${site}/og.jpg`)}">
+<meta property="og:image:secure_url" content="${esc(`${site}/og.jpg`)}">
+<meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Football Squares">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(desc)}">
+<meta name="twitter:image" content="${esc(`${site}/og.jpg`)}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
-<meta http-equiv="refresh" content="0; url=${esc(target)}">
-</head><body><script>location.replace(${JSON.stringify(target)})</script>
-<p><a href="${esc(target)}">Open ${esc(title)}</a></p></body></html>`;
-  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+</head><body style="font-family:system-ui,sans-serif;background:#0f1f3a;color:#fff;text-align:center;padding:40px 16px">
+<script>location.replace(${JSON.stringify(target)})</script>
+<img src="/logo.svg" width="72" height="72" alt=""><h1 style="font-size:22px">${esc(title)}</h1><p>${esc(desc)}</p>
+<p><a style="color:#f2c94c;font-weight:700" href="${esc(target)}">Open the board</a></p></body></html>`;
+  return new Response(req.method === "HEAD" ? null : html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
 });
 
-export const config = { path: ["/b/:board", "/b/:board/:seller"], method: "GET" };
+export const config = { path: ["/b/:board", "/b/:board/:seller"], method: ["GET", "HEAD"] };
