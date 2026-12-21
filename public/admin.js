@@ -256,13 +256,13 @@ function payoutSummary(game, boards) {
     <p style="margin-top:8px"><button class="btn ghost small" data-copy="${esc(text)}">Copy payout list</button></p>`;
 }
 
-/** Past boards: saved, off the public page, admins only. Grouped by game, newest first. */
+/** Archived boards: saved, off the public page, admins only. Grouped by game, newest first. */
 function pastBoards(hidden) {
   if (!hidden.length) return "";
   const d = st.data;
   const games = [...new Set(hidden.map((b) => b.gameId))].map((id) => d.games.find((g) => g.id === id))
     .sort((a, b) => new Date(b.startsAt || 0) - new Date(a.startsAt || 0));
-  return `<h2 style="margin:22px 0 8px">Past boards</h2>` + games.map((g) => {
+  return `<h2 style="margin:22px 0 8px">Archived boards</h2>` + games.map((g) => {
     const boards = hidden.filter((b) => b.gameId === g.id);
     const s = g.state;
     return `<div class="card"><details><summary><strong>${esc(g.name)}</strong> <span class="small muted">${g.startsAt ? esc(kickoff(g.startsAt)) + " · " : ""}${s.finished ? `final ${s.afc}-${s.nfc}` : s.started ? "not finished" : "not played"} · ${boards.length} board${boards.length > 1 ? "s" : ""}</span></summary>
@@ -272,7 +272,8 @@ function pastBoards(hidden) {
         return `<h3 style="margin-top:16px">${esc(b.name)} <span class="small muted">${b.size} squares · ${money(b.priceCents)} each · ${b.counts.paid} paid</span></h3>
           ${quarterTabs(b, q).replaceAll("data-q=", `data-bq="${b.id}" data-q=`)}
           ${gridHtml(b, { quarter: q, admin: true })}
-          <p class="small"><button class="btn ghost small" data-board="${b.id}" data-bact="unhide">Put back on the public page</button></p>`;
+          <p class="small"><button class="btn ghost small" data-board="${b.id}" data-bact="unhide">Put back on the public page</button>
+            ${b.counts.paid + b.counts.pending === 0 ? `<button class="btn danger small" data-board="${b.id}" data-bact="delete">Delete</button>` : ""}</p>`;
       }).join("")}
     </details></div>`;
   }).join("");
@@ -310,7 +311,8 @@ function renderBoards() {
       <h3>Your link to text out</h3>${links}
       ${quarterTabs(b, q).replaceAll("data-q=", `data-bq="${b.id}" data-q=`)}
       ${gridHtml(b, { quarter: q, admin: true })}
-      <p class="small" style="margin-top:8px"><button class="btn ghost small" data-board="${b.id}" data-bact="hide">Move to past boards</button> <span class="muted">Takes it off the public page and saves it under Past boards (admins only). Nothing is deleted.</span></p>
+      <p class="small" style="margin-top:8px"><button class="btn ghost small" data-board="${b.id}" data-bact="hide">Archive</button> <span class="muted">Takes it off the public page and keeps it under Archived boards (admins only).</span>
+        ${b.counts.paid + b.counts.pending === 0 ? `<button class="btn danger small" data-board="${b.id}" data-bact="delete">Delete</button>` : ""}</p>
     </div>`;
   }).join("") + pastBoards(hidden) + (!visible.some((b) => b.gameId === 1) ? "" : `
     <div class="card">
@@ -509,9 +511,10 @@ document.addEventListener("click", async (e) => {
     if (action === "open_waitlist") { hours = prompt("How many hours should waitlist people get first pick?", "24"); if (hours == null) return; }
     let name;
     if (action === "rename") { name = prompt("Board name (players see this):", b.name); if (name == null || !name.trim()) return; }
-    if (action === "hide" && !confirm(`Move ${b.name} to Past boards? It comes off the public page and stays saved for admins.`)) return;
+    if (action === "hide" && !confirm(`Archive ${b.name}? It comes off the public page and stays saved for admins under Archived boards.`)) return;
+    if (action === "delete" && !confirm(`Delete ${b.name} for good? Nobody has bought into it. This can't be undone.`)) return;
     if (action === "draw" && !confirm(`Draw ${b.name}'s numbers now? This locks the board: no more sales, and the numbers can't be redrawn. Tip: do it on a screen share or video so everyone sees it.`)) return;
-    act("board", { boardId, action, hours, name }, { rename: "Renamed", open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!", hide: "Moved to Past boards", unhide: "Back on the public page" }[action]).catch(() => {});
+    act("board", { boardId, action, hours, name }, { rename: "Renamed", open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!", hide: "Archived", unhide: "Back on the public page", delete: "Deleted" }[action]).catch(() => {});
     return;
   }
 

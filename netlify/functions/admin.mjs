@@ -184,6 +184,26 @@ async function venmoAction(me, { paymentId, action, orderIds }) {
 async function boardAction(me, body) {
   const { boardId, action, hours, afc, nfc, force } = body;
   if (action === "create") return createBoard(me, body);
+  if (action === "delete") {
+    // Only boards nobody ever bought into can be deleted; anything with orders gets archived instead.
+    return tx(async (c) => {
+      const b = (await c.query(`SELECT * FROM boards WHERE id = $1 FOR UPDATE`, [boardId])).rows[0];
+      if (!b) throw new HttpError(404, "No such board.");
+      const n = (await c.query(`SELECT COUNT(*)::int AS n FROM orders WHERE board_id = $1`, [b.id])).rows[0].n;
+      if (n) throw new HttpError(409, `${b.name} has ${n} order(s) on it, so it can't be deleted. Archive it instead.`);
+      await c.query(`DELETE FROM waitlist WHERE board_id = $1`, [b.id]);
+      await c.query(`DELETE FROM payouts_sent WHERE board_id = $1`, [b.id]);
+      await c.query(`DELETE FROM squares WHERE board_id = $1`, [b.id]);
+      await c.query(`DELETE FROM boards WHERE id = $1`, [b.id]);
+      // A schedule game with no boards left goes too (stops auto scoring it). The Super Bowl game (1) stays.
+      if (b.game_id !== 1 && !(await c.query(`SELECT 1 FROM boards WHERE game_id = $1`, [b.game_id])).rowCount) {
+        await c.query(`DELETE FROM score_events WHERE game_id = $1`, [b.game_id]);
+        await c.query(`DELETE FROM games WHERE id = $1`, [b.game_id]);
+      }
+      await openNextBoard(c, b);
+      return { ok: true };
+    });
+  }
   if (action === "rename") {
     const name = cleanName(body.name);
     if (!name) throw new HttpError(400, "Enter a name (up to 40 characters).");
@@ -398,7 +418,7 @@ async function gameAction(me, { gameId, action, espnId }) {
       if (!feed.away || !feed.home) throw new HttpError(400, "Pick a game from the list.");
       // The Super Bowl board puts the AFC team across the top; other boards put the away team there.
       const other = (await q(`SELECT name FROM games WHERE espn_id = $1 AND id <> $2`, [feed.espnId, game.id]))[0];
-      if (other) throw new HttpError(409, `That game already has its own board(s) ("${other.name}"). Use those, or move them to Past boards first.`);
+      if (other) throw new HttpError(409, `That game already has its own board(s) ("${other.name}"). Use those boards instead.`);
       const topSide = topSideFor(feed, true);
       await q(`UPDATE games SET espn_id = $2, starts_at = $3, top_side = $4, auto_score = TRUE, sync_note = NULL WHERE id = $1`, [game.id, feed.espnId, feed.startsAt, topSide]);
       await refreshTeams({ ...game, top_side: topSide }, feed); // fills team names once they're known (not "TBD")
