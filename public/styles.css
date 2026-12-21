@@ -84,7 +84,7 @@ header.top p { margin: 0 0 12px; opacity: .8; font-size: .9rem; }
 .cell {
   aspect-ratio: 1; border-radius: 4px; display: flex; align-items: center; justify-content: center;
   font-size: clamp(.55rem, 2.3vw, .78rem); text-align: center; line-height: 1.05; overflow: hidden;
-  padding: 1px; word-break: break-word;
+  padding: 1px;
 }
 .hdr { font-weight: 800; font-size: clamp(.8rem, 3.4vw, 1.05rem); }
 .hdr.afc { background: var(--navy-2); color: #fff; }
@@ -189,3 +189,21 @@ details summary { cursor: pointer; font-weight: 600; }
 .split-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
 .split-row input { flex: 1; }
 .split-row .x { float: none; }
+
+/* Names on squares: never split a word; long names shrink, "+3" goes under the name */
+.sq { flex-direction: column; gap: 0; }
+.sq .nm { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sq .nm.l { font-size: .86em; letter-spacing: -.02em; }
+.sq .nm.xl { font-size: .74em; letter-spacing: -.03em; }
+.sq .plus { font-size: .8em; opacity: .85; line-height: 1; }
+
+/* All quarters view */
+.grid.all { grid-template-columns: repeat(4, minmax(0, .5fr)) repeat(10, minmax(0, 1fr)); gap: 1px; }
+.grid.all .sq { font-size: clamp(.5rem, 2.05vw, .78rem); padding: 0; }
+.grid.all .sq .nm.l { letter-spacing: -.04em; }
+.grid.all .hdr { aspect-ratio: auto; font-size: clamp(.6rem, 2.4vw, .85rem); padding: 2px 0; }
+.grid.all .hdr.afc { min-height: 1.5em; }
+.grid.all .qlabel { background: transparent; color: var(--muted); font-size: .62rem; font-weight: 700; justify-content: flex-end; padding-right: 3px; }
+.grid.all .qlabel.down { justify-content: center; padding: 0; font-size: .5rem; letter-spacing: -.02em; }
+.grid.all .spacer { aspect-ratio: auto; }
+.grid.all .hdr.q2, .grid.all .hdr.q4 { filter: brightness(1.25); }

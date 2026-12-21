@@ -89,13 +89,13 @@ function render() {
     <div class="card" id="how">
       <h2>How it works</h2>
       <ol class="small">
-        <li>Tap the open squares you want, then enter your name and mobile number. ${money(b.priceCents)} a square.</li>
+        ${b.status === "locked" ? "" : `<li>Tap the open squares you want, then enter your name and mobile number. ${money(b.priceCents)} a square.</li>
         <li>Pay by Venmo (leave the note as is) or cash to ${esc(SELLERS[seller])}.</li>
         <li>Your squares are held for 48 hours. If they aren't paid by then, they go back on the board.</li>
-        <li><strong>Save the link to your order page.</strong> That's where you check your squares and payment. We don't send texts.</li>
-        <li>Once the board is full, numbers are drawn at random. <strong>Everyone gets new numbers each quarter.</strong> Columns are ${esc(b.teams.afc)}, rows are ${esc(b.teams.nfc)}: match the last digit of each team's score.</li>
-        <li>Splitting a square? Tap <strong>Add name</strong> when you claim it to put up to 4 names on it. The person who buys it pays and collects any winnings.</li>
-        <li>Only first names show on the board.</li>
+        <li><strong>Save the link to your order page.</strong> That's where you check your squares and payment. We don't send texts.</li>`}
+        <li>${b.status === "locked" ? "The board is full and the numbers are drawn." : "Once the board is full, numbers are drawn at random."} <strong>Everyone gets new numbers each quarter.</strong> Tap Q1–Q4 to see each quarter, or <strong>All</strong> to see every quarter at once. Columns are ${esc(b.teams.afc)}, rows are ${esc(b.teams.nfc)}: match the last digit of each team's score.</li>
+        ${b.status === "locked" ? "" : `<li>Splitting a square? Tap <strong>Add name</strong> when you claim it to put up to 4 names on it. The person who buys it pays and collects any winnings.</li>`}
+        <li>Only first names show on the board.${b.status === "locked" ? " A square with “+2” is split: tap it to see every name." : ""}</li>
       </ol>
       <h2>Payouts</h2>
       <table class="small">

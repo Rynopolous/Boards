@@ -61,45 +61,80 @@ export function winners(board) {
   return { lines, set: new Set(lines.map((l) => l.squareIdx).filter((i) => i != null)), last: lines[lines.length - 1] };
 }
 
-/** 11x11 grid HTML. opts: { quarter, selected:Set, mine:Set, admin } */
-export function gridHtml(board, opts = {}) {
-  const q = Math.min(opts.quarter || 1, 4);
-  const nums = board.numbers?.[q];
-  const w = winners(board);
-  const quarterWins = new Set(
-    w.lines.filter((l) => Math.min(l.quarter, 4) === q && l.squareIdx != null).map((l) => l.squareIdx)
-  );
-  let h = `<div class="cell hdr corner">${board.numbers ? QL[q] : ""}</div>`;
-  for (let c = 0; c < 10; c++) h += `<div class="cell hdr afc">${nums ? nums.afc[c] : "?"}</div>`;
-  for (let r = 0; r < 10; r++) {
-    h += `<div class="cell hdr nfc">${nums ? nums.nfc[r] : "?"}</div>`;
-    for (let c = 0; c < 10; c++) {
-      const i = r * 10 + c;
-      const sq = board.squares[i];
-      const cls = ["cell", "sq", sq.s];
-      if (opts.selected?.has(i)) cls.push("sel");
-      if (opts.mine?.has(i)) cls.push("mine");
-      if (quarterWins.has(i)) cls.push("win");
-      if (w.last && w.last.squareIdx === i && Math.min(w.last.quarter, 4) === q) cls.push("current");
-      const text = sq.s === "open" ? (opts.selected?.has(i) ? "✓" : `<span style="opacity:.45">${squareLabel(i)}</span>`) : esc(sq.n);
-      h += `<div class="${cls.join(" ")}" data-i="${i}" role="button"${sq.a ? ` title="${esc(sq.a)}"` : ""} aria-label="${squareLabel(i)} ${sq.s === "open" ? "open" : esc(sq.a || sq.n)}">${text}</div>`;
-    }
+/** One square's label: the name on one line (shrunk if long, never split mid-word), "+3" under it for a split square. */
+function squareText(sq, i, opts) {
+  if (sq.s === "open") return opts.selected?.has(i) ? "✓" : `<span style="opacity:.45">${squareLabel(i)}</span>`;
+  const name = sq.b ?? sq.n;
+  const cls = name.length > 7 ? "nm xl" : name.length > 5 ? "nm l" : "nm";
+  return `<span class="${cls}">${esc(name)}</span>${sq.c ? `<span class="plus">+${sq.c}</span>` : ""}`;
+}
+
+/** The 100 squares, in board order, as grid cells. */
+function squareCells(board, opts, wins, current, r) {
+  let h = "";
+  for (let c = 0; c < 10; c++) {
+    const i = r * 10 + c;
+    const sq = board.squares[i];
+    const cls = ["cell", "sq", sq.s];
+    if (opts.selected?.has(i)) cls.push("sel");
+    if (opts.mine?.has(i)) cls.push("mine");
+    if (wins.has(i)) cls.push("win");
+    if (current === i) cls.push("current");
+    h += `<div class="${cls.join(" ")}" data-i="${i}" role="button"${sq.a ? ` title="${esc(sq.a)}"` : ""} aria-label="${squareLabel(i)} ${sq.s === "open" ? "open" : esc(sq.a || sq.n)}">${squareText(sq, i, opts)}</div>`;
   }
-  return `
+  return h;
+}
+
+/** 11x11 grid HTML. opts: { quarter (1-4, or 0 for all quarters at once), selected:Set, mine:Set, admin } */
+export function gridHtml(board, opts = {}) {
+  const w = winners(board);
+  const frame = (cls, h) => `
     <div class="board-wrap">
       <div class="team-top">${esc(board.teams.afc)} →</div>
       <div class="board-row">
         <div class="team-side">${esc(board.teams.nfc)} →</div>
-        <div class="grid">${h}</div>
+        <div class="grid ${cls}">${h}</div>
       </div>
     </div>`;
+
+  if (opts.quarter === 0 && board.numbers) {
+    // All quarters: 4 rows of AFC numbers on top, 4 columns of NFC numbers down the side.
+    const N = board.numbers;
+    const current = w.last ? w.last.squareIdx : null;
+    let h = "";
+    for (let q = 1; q <= 4; q++) {
+      h += `<div class="cell hdr qlabel" style="grid-column: span 4">${QL[q]}${q === 4 ? "/OT" : ""} →</div>`;
+      for (let c = 0; c < 10; c++) h += `<div class="cell hdr afc q${q}">${N[q].afc[c]}</div>`;
+    }
+    for (let q = 1; q <= 4; q++) h += `<div class="cell hdr qlabel down">${QL[q]}</div>`;
+    h += `<div class="cell spacer" style="grid-column: span 10"></div>`;
+    for (let r = 0; r < 10; r++) {
+      for (let q = 1; q <= 4; q++) h += `<div class="cell hdr nfc q${q}">${N[q].nfc[r]}</div>`;
+      h += squareCells(board, opts, w.set, current, r);
+    }
+    return frame("all", h);
+  }
+
+  const q = Math.min(opts.quarter || 1, 4);
+  const nums = board.numbers?.[q];
+  const quarterWins = new Set(
+    w.lines.filter((l) => Math.min(l.quarter, 4) === q && l.squareIdx != null).map((l) => l.squareIdx)
+  );
+  const current = w.last && Math.min(w.last.quarter, 4) === q ? w.last.squareIdx : null;
+  let h = `<div class="cell hdr corner">${board.numbers ? QL[q] : ""}</div>`;
+  for (let c = 0; c < 10; c++) h += `<div class="cell hdr afc">${nums ? nums.afc[c] : "?"}</div>`;
+  for (let r = 0; r < 10; r++) {
+    h += `<div class="cell hdr nfc">${nums ? nums.nfc[r] : "?"}</div>`;
+    h += squareCells(board, opts, quarterWins, current, r);
+  }
+  return frame("", h);
 }
 
 export function quarterTabs(board, current) {
   if (!board.numbers) return "";
   return `<div class="qtabs" role="group" aria-label="Numbers by quarter">${[1, 2, 3, 4]
     .map((q) => `<button type="button" data-q="${q}" aria-pressed="${q === current}">${QL[q]}${q === 4 ? "/OT" : ""}</button>`)
-    .join("")}</div>`;
+    .join("")}<button type="button" data-q="0" aria-pressed="${current === 0}">All</button></div>`;
 }
 
 export function payoutRows(board, game, { admin = false, sent = new Set() } = {}) {
