@@ -195,6 +195,77 @@ function newBoardCard() {
     </form></details></div>`;
 }
 
+/**
+ * Who to pay for one game: every winning line on the game's boards, grouped by
+ * person (same phone = same person), with totals, what's been paid out, and who sold them.
+ */
+function payoutSummary(game, boards) {
+  const d = st.data;
+  const sentSet = new Set(d.payoutsSent.map((p) => `${p.boardId}:${p.eventId}`));
+  const byId = new Map([...d.orders, ...d.closedOrders].map((o) => [o.id, o]));
+  const what = (l) => l.type === "quarter" ? { 1: "End of Q1", 2: "Halftime", 3: "End of Q3" }[l.quarter] : l.type === "final" ? "Final" : l.type === "start" ? "Kickoff 0-0" : `${QL[l.quarter]} score ${l.afc}-${l.nfc}`;
+  const people = new Map();
+  let unsold = 0;
+  for (const b of boards) {
+    for (const l of b.payouts.lines) {
+      if (!l.amountCents) continue;
+      const o = l.owner?.orderId ? byId.get(l.owner.orderId) : null;
+      if (!o) { if (l.unsold) unsold += l.amountCents; continue; }
+      const key = o.phone;
+      if (!people.has(key)) people.set(key, { name: `${o.firstName} ${o.lastName}`, phone: o.phone, co: new Set(), sellers: new Set(), items: [] });
+      const p = people.get(key);
+      o.coNames?.forEach((n) => p.co.add(n));
+      p.sellers.add(o.sellerName);
+      p.items.push({ boardId: b.id, eventId: l.eventId, board: b.name, what: what(l), sq: squareLabel(l.squareIdx), cents: l.amountCents, sent: sentSet.has(`${b.id}:${l.eventId}`) });
+    }
+  }
+  const list = [...people.values()].map((p) => ({ ...p, total: p.items.reduce((s, i) => s + i.cents, 0), owed: p.items.filter((i) => !i.sent).reduce((s, i) => s + i.cents, 0) }))
+    .sort((a, b) => b.owed - a.owed || b.total - a.total);
+  const total = list.reduce((s, p) => s + p.total, 0), owed = list.reduce((s, p) => s + p.owed, 0);
+  const pot = boards.reduce((s, b) => s + b.payouts.potCents, 0);
+  if (!list.length) return `<p class="small muted">No winners yet.</p>`;
+  const multi = boards.length > 1;
+  const text = [`${game.name} payouts${game.state.finished ? ` (final ${game.state.afc}-${game.state.nfc})` : " so far"}`]
+    .concat(list.map((p) => `${p.name} ${phoneFmt(p.phone)}: ${money(p.total)}${p.owed && p.owed !== p.total ? ` (${money(p.owed)} still owed)` : !p.owed ? " (paid)" : ""} - ${p.items.map((i) => `${i.what}${multi ? ` ${i.board}` : ""} ${money(i.cents)}`).join(", ")}`))
+    .concat([`Total ${money(total)}${owed ? `, still owed ${money(owed)}` : ", all paid"}`]).join("\n");
+  return `
+    <p class="small">Pot ${money(pot)} · paid to winners ${money(total)} · <strong>${owed ? `still owed ${money(owed)}` : "all paid out ✅"}</strong>${unsold ? ` · ${money(unsold)} from unsold squares rolled into the final` : ""}</p>
+    <table><thead><tr><th>Winner</th><th>Won</th><th class="num">Total</th><th></th></tr></thead><tbody>
+    ${list.map((p) => {
+      const items = JSON.stringify(p.items.map((i) => ({ boardId: i.boardId, eventId: i.eventId })));
+      return `<tr class="${p.owed ? "" : "muted"}">
+        <td><strong>${esc(p.name)}</strong>${p.co.size ? `<div class="small muted">split with ${[...p.co].map(esc).join(", ")}</div>` : ""}
+          <div class="small"><a href="tel:+1${p.phone}">${phoneFmt(p.phone)}</a> · sold by ${[...p.sellers].map(esc).join(", ")}</div></td>
+        <td class="small">${p.items.map((i) => `${i.sent ? "✓ " : ""}${esc(i.what)}${multi ? ` · ${esc(i.board)}` : ""} · ${i.sq} · ${money(i.cents)}`).join("<br>")}</td>
+        <td class="num"><strong>${money(p.total)}</strong>${p.owed && p.owed !== p.total ? `<div class="small">${money(p.owed)} owed</div>` : ""}</td>
+        <td class="num">${p.owed ? `<button class="btn small green" data-payall='${esc(items)}' data-sentval="1">Mark paid</button>` : `<button class="btn ghost small" data-payall='${esc(items)}' data-sentval="0">Undo</button>`}</td></tr>`;
+    }).join("")}
+    </tbody></table>
+    <p style="margin-top:8px"><button class="btn ghost small" data-copy="${esc(text)}">Copy payout list</button></p>`;
+}
+
+/** Past boards: saved, off the public page, admins only. Grouped by game, newest first. */
+function pastBoards(hidden) {
+  if (!hidden.length) return "";
+  const d = st.data;
+  const games = [...new Set(hidden.map((b) => b.gameId))].map((id) => d.games.find((g) => g.id === id))
+    .sort((a, b) => new Date(b.startsAt || 0) - new Date(a.startsAt || 0));
+  return `<h2 style="margin:22px 0 8px">Past boards</h2>` + games.map((g) => {
+    const boards = hidden.filter((b) => b.gameId === g.id);
+    const s = g.state;
+    return `<div class="card"><details><summary><strong>${esc(g.name)}</strong> <span class="small muted">${g.startsAt ? esc(kickoff(g.startsAt)) + " · " : ""}${s.finished ? `final ${s.afc}-${s.nfc}` : s.started ? "not finished" : "not played"} · ${boards.length} board${boards.length > 1 ? "s" : ""}</span></summary>
+      <h3>Payouts</h3>${payoutSummary(g, boards)}
+      ${boards.map((b) => {
+        const q = st.quarter[b.id] ?? 0;
+        return `<h3 style="margin-top:16px">${esc(b.name)} <span class="small muted">${b.size} squares · ${money(b.priceCents)} each · ${b.counts.paid} paid</span></h3>
+          ${quarterTabs(b, q).replaceAll("data-q=", `data-bq="${b.id}" data-q=`)}
+          ${gridHtml(b, { quarter: q, admin: true })}
+          <p class="small"><button class="btn ghost small" data-board="${b.id}" data-bact="unhide">Put back on the public page</button></p>`;
+      }).join("")}
+    </details></div>`;
+  }).join("");
+}
+
 function renderBoards() {
   const d = st.data;
   const sbBoards = d.boards.filter((b) => b.gameId === 1);
@@ -226,11 +297,9 @@ function renderBoards() {
       <h3>Your link to text out</h3>${links}
       ${quarterTabs(b, q).replaceAll("data-q=", `data-bq="${b.id}" data-q=`)}
       ${gridHtml(b, { quarter: q, admin: true })}
-      ${b.gameId !== 1 ? `<p class="small" style="margin-top:8px"><button class="btn ghost small" data-board="${b.id}" data-bact="hide">Hide this board</button> <span class="muted">Takes it off the public page (after payouts). Nothing is deleted.</span></p>` : ""}
+      <p class="small" style="margin-top:8px"><button class="btn ghost small" data-board="${b.id}" data-bact="hide">Move to past boards</button> <span class="muted">Takes it off the public page and saves it under Past boards (admins only). Nothing is deleted.</span></p>
     </div>`;
-  }).join("") + (hidden.length ? `<div class="card"><details><summary>Hidden boards (${hidden.length})</summary>
-      ${hidden.map((b) => `<div class="spread small"><span>${esc(b.name)} · ${b.counts.paid} paid</span><button class="btn ghost small" data-board="${b.id}" data-bact="unhide">Show again</button></div>`).join("")}
-    </details></div>` : "") + `
+  }).join("") + pastBoards(hidden) + `
     <div class="card">
       <h2>Super Bowl teams</h2>
       <p class="small muted">Fill in after the conference championships, or link the Super Bowl on the Game day tab and the teams fill in for you. Columns are AFC, rows are NFC, on both boards.</p>
@@ -335,6 +404,7 @@ function renderGame() {
         <table><tbody>${g.events.slice().reverse().map((e) => `<tr><td>${QL[e.quarter]}</td><td>${esc(e.label || e.kind)}</td><td class="num">${e.afc}–${e.nfc}</td><td class="small muted">${when(e.at)}${e.by === "auto" ? " · auto" : ""}</td></tr>`).join("")}</tbody></table>
       </details>
     </div>
+    ${s.started ? `<div class="card"><h2 style="margin:0 0 4px">Who to pay${s.finished ? "" : " (so far)"}</h2>${payoutSummary(g, boards)}</div>` : ""}
     ${payoutTables}`;
 }
 
@@ -416,12 +486,19 @@ document.addEventListener("click", async (e) => {
     const b = st.data.boards.find((x) => x.id === boardId);
     let hours;
     if (action === "open_waitlist") { hours = prompt("How many hours should waitlist people get first pick?", "24"); if (hours == null) return; }
-    if (action === "hide" && !confirm(`Hide ${b.name} from the public page? You can show it again from Hidden boards.`)) return;
+    if (action === "hide" && !confirm(`Move ${b.name} to Past boards? It comes off the public page and stays saved for admins.`)) return;
     if (action === "draw" && !confirm(`Draw ${b.name}'s numbers now? This locks the board: no more sales, and the numbers can't be redrawn. Tip: do it on a screen share or video so everyone sees it.`)) return;
-    act("board", { boardId, action, hours }, { open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!", hide: "Board hidden", unhide: "Board shown" }[action]).catch(() => {});
+    act("board", { boardId, action, hours }, { open: "Open to everyone", open_waitlist: "Open to the waitlist", close: "Sales stopped", draw: "Numbers drawn!", hide: "Moved to Past boards", unhide: "Back on the public page" }[action]).catch(() => {});
     return;
   }
 
+  const pa = t.closest("[data-payall]");
+  if (pa) {
+    const items = JSON.parse(pa.dataset.payall);
+    const sent = pa.dataset.sentval === "1";
+    act("payout", { items, sent }, sent ? "Marked paid out" : "Unmarked").catch(() => {});
+    return;
+  }
   const pg = t.closest("[data-pickgame]");
   if (pg) { st.gameId = Number(pg.dataset.pickgame); render(); return; }
   const ga = t.closest("[data-gact]");

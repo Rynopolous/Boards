@@ -289,7 +289,12 @@ async function scoreAction(me, { gameId = 1, action, team, points, label }) {
   });
 }
 
-async function payoutAction(me, { boardId, eventId, sent }) {
+async function payoutAction(me, { boardId, eventId, sent, items }) {
+  if (Array.isArray(items)) {
+    // Mark several winnings paid (or not) at once, e.g. everything one person won in a game.
+    for (const it of items.slice(0, 200)) await payoutAction(me, { boardId: Number(it.boardId), eventId: Number(it.eventId), sent });
+    return { ok: true };
+  }
   if (sent) {
     await q(`INSERT INTO payouts_sent (board_id, event_id, sent_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [boardId, eventId, me]);
   } else {
