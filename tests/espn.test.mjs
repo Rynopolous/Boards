@@ -79,3 +79,15 @@ test("25-square board: two digits per row/column, quarter-percent payouts", () =
   assert.deepEqual(r.lines.map((l) => [l.type, l.amountCents]), [["quarter", 10000], ["quarter", 15000], ["quarter", 10000], ["final", 15000]]);
   assert.equal(r.potCents, 50000);
 });
+
+test("hold rule: 48h, cut off 48h before kickoff, 2h after that, never past kickoff", async () => {
+  const { holdExpiry } = await import("../lib/util.mjs");
+  const H = 36e5, now = new Date("2027-01-01T12:00:00Z");
+  const at = (h) => new Date(now.getTime() + h * H).toISOString();
+  const hrs = (d) => (d.getTime() - now.getTime()) / H;
+  assert.equal(hrs(holdExpiry(null, now)), 48);
+  assert.equal(hrs(holdExpiry(at(200), now)), 48);       // kickoff far off
+  assert.equal(hrs(holdExpiry(at(60), now)), 12);        // cut off at kickoff - 48h
+  assert.equal(hrs(holdExpiry(at(30), now)), 2);         // inside the last 48h
+  assert.equal(hrs(holdExpiry(at(1), now)), 1);          // never past kickoff
+});

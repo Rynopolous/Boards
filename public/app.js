@@ -48,6 +48,15 @@ async function loadMyOrders() {
 
 function board() { return state.data.boards.find((b) => b.id === state.boardId); }
 
+// Same rule as the server: 48 hours, but unpaid squares go back 48 hours before kickoff;
+// after that, new claims get 2 hours and never past kickoff.
+function holdExpiry(kickoff, now = new Date()) {
+  const H = 36e5, t = now.getTime();
+  if (!kickoff) return new Date(t + 48 * H);
+  const k = new Date(kickoff).getTime(), cutoff = k - 48 * H;
+  return t < cutoff ? new Date(Math.min(t + 48 * H, cutoff)) : new Date(Math.min(t + 2 * H, Math.max(k, t)));
+}
+
 function render() {
   const b = board();
   const game = state.data.games[b.gameId] ?? { state: { started: false, finished: false, quarter: 1, afc: 0, nfc: 0 }, events: [] };
@@ -101,7 +110,7 @@ function render() {
       <ol class="small">
         ${b.status === "locked" ? "" : `<li>Tap the open squares you want, then enter your name and mobile number. ${money(b.priceCents)} a square.</li>
         <li>Pay by Venmo (leave the note as is) or cash to ${esc(SELLERS[seller])}.</li>
-        <li>Your squares are held for 48 hours. If they aren't paid by then, they go back on the board.</li>
+        <li>Unpaid squares are held for 48 hours.${game.startsAt ? ` <strong>All unpaid squares go back on the board 48 hours before kickoff</strong>; after that, new claims are held 2 hours (never past kickoff).` : ""} If they aren't paid in time, they go back on the board.</li>
         <li><strong>Save the link to your order page.</strong> That's where you check your squares and payment. We don't send texts.</li>`}
         <li>${b.status === "locked" ? "The numbers are drawn." : `Numbers are drawn at random once the board is full${game.auto ? ", or automatically at kickoff" : ""}.`} <strong>Everyone gets new numbers each quarter.</strong> Tap Q1–Q4 to see each quarter, or <strong>All</strong> to see every quarter at once. Columns are ${esc(b.teams.afc)}, rows are ${esc(b.teams.nfc)}: match the last digit of each team's score.${b.side === 5 ? " On this 25-square board each row and column covers 2 digits." : ""}</li>
         ${game.auto ? `<li>Scores and winners update automatically, usually within a few minutes of each score and the end of each quarter.</li>` : ""}
@@ -169,6 +178,8 @@ $("#barGo").onclick = () => {
   const n = state.selected.size;
   $("#coSummary").textContent = `${b.name}: ${[...state.selected].sort((a, b) => a - b).map(squareLabel).join(", ")} · ${money(n * b.priceCents)}`;
   $("#coSeller").textContent = `You'll pay ${SELLERS[seller]}.`;
+  const until = holdExpiry(state.data.games[b.gameId]?.startsAt);
+  $("#coHold").textContent = `Your squares are held until ${until.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. If they aren't paid by then, they go back on the board.`;
   $("#coErr").textContent = "";
   $("#checkout").showModal();
 };

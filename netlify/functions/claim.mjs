@@ -2,7 +2,7 @@ import { tx } from "../../lib/db.mjs";
 import { notifyAdmins } from "../../lib/notify.mjs";
 import { housekeepAndNotify, publicOrder, squareLabel } from "../../lib/orders.mjs";
 import {
-  ADMINS, HOLD_HOURS, HttpError, MAX_PENDING_SQUARES_PER_PHONE, MAX_SQUARES_PER_ORDER,
+  ADMINS, HttpError, holdExpiry, MAX_PENDING_SQUARES_PER_PHONE, MAX_SQUARES_PER_ORDER,
   cleanName, cleanSplitNames, displayName, formatPhone, handle, json, newCode, normalizePhone, readJson, siteUrl,
 } from "../../lib/util.mjs";
 
@@ -47,13 +47,16 @@ export default handle(async (req, context) => {
     if (held.rows[0].n + squares.length > MAX_PENDING_SQUARES_PER_PHONE)
       throw new HttpError(409, `You already have ${held.rows[0].n} unpaid square(s). Pay for those first, or contact ${ADMINS[seller].name}.`);
 
+    const game = (await c.query(`SELECT starts_at FROM games WHERE id = $1`, [board.game_id])).rows[0];
+    if (game?.starts_at && new Date(game.starts_at) <= new Date()) throw new HttpError(409, `${board.name} has kicked off. Sales are closed.`);
+    const expires = holdExpiry(game?.starts_at);
     let order;
     for (let attempt = 0; attempt < 5 && !order; attempt++) {
       const r = await c.query(
         `INSERT INTO orders (code, board_id, first_name, last_name, phone, seller, method, squares, amount_cents, expires_at, co_names)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, NOW() + make_interval(hours => $10), $11)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          ON CONFLICT (code) DO NOTHING RETURNING *`,
-        [newCode(), boardId, firstName, lastName, phone, seller, method, squares, squares.length * board.price_cents, HOLD_HOURS, coNames]
+        [newCode(), boardId, firstName, lastName, phone, seller, method, squares, squares.length * board.price_cents, expires, coNames]
       );
       order = r.rows[0];
     }
