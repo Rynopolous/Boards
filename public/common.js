@@ -82,7 +82,7 @@ export function gridHtml(board, opts = {}) {
       if (quarterWins.has(i)) cls.push("win");
       if (w.last && w.last.squareIdx === i && Math.min(w.last.quarter, 4) === q) cls.push("current");
       const text = sq.s === "open" ? (opts.selected?.has(i) ? "✓" : `<span style="opacity:.45">${squareLabel(i)}</span>`) : esc(sq.n);
-      h += `<div class="${cls.join(" ")}" data-i="${i}" role="button" aria-label="${squareLabel(i)} ${sq.s === "open" ? "open" : esc(sq.n)}">${text}</div>`;
+      h += `<div class="${cls.join(" ")}" data-i="${i}" role="button"${sq.a ? ` title="${esc(sq.a)}"` : ""} aria-label="${squareLabel(i)} ${sq.s === "open" ? "open" : esc(sq.a || sq.n)}">${text}</div>`;
     }
   }
   return `

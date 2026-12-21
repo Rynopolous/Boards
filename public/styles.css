@@ -183,3 +183,9 @@ details summary { cursor: pointer; font-weight: 600; }
 }
 .toast.bad { background: var(--danger); }
 .hidden { display: none !important; }
+
+/* "Add name" for split squares */
+.linkish { background: none; border: 0; padding: 6px 0; color: var(--field); font-weight: 600; cursor: pointer; text-align: left; }
+.split-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.split-row input { flex: 1; }
+.split-row .x { float: none; }

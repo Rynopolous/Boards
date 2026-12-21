@@ -94,6 +94,7 @@ function render() {
         <li>Your squares are held for 48 hours. If they aren't paid by then, they go back on the board.</li>
         <li><strong>Save the link to your order page.</strong> That's where you check your squares and payment. We don't send texts.</li>
         <li>Once the board is full, numbers are drawn at random. <strong>Everyone gets new numbers each quarter.</strong> Columns are ${esc(b.teams.afc)}, rows are ${esc(b.teams.nfc)}: match the last digit of each team's score.</li>
+        <li>Splitting a square? Tap <strong>Add name</strong> when you claim it to put up to 4 names on it. The person who buys it pays and collects any winnings.</li>
         <li>Only first names show on the board.</li>
       </ol>
       <h2>Payouts</h2>
@@ -136,7 +137,7 @@ document.addEventListener("click", (e) => {
     const i = Number(cell.dataset.i);
     const b = board();
     const sq = b.squares[i];
-    if (sq.s !== "open") { toast(`${squareLabel(i)}: ${sq.n} (${sq.s === "paid" ? "paid" : "held"})`); return; }
+    if (sq.s !== "open") { toast(`${squareLabel(i)}: ${sq.a || sq.n} (${sq.s === "paid" ? "paid" : "held"})`); return; }
     if (!["open", "priority"].includes(b.status)) { toast(b.status === "locked" ? "This board is closed." : "This board isn't open yet."); return; }
     if (state.selected.has(i)) state.selected.delete(i);
     else if (state.selected.size >= 10) { toast("10 squares at a time, please."); return; }
@@ -160,6 +161,30 @@ $("#barGo").onclick = () => {
   $("#checkout").showModal();
 };
 
+// Optional names for a split square (up to 3 more, so 4 names on a square).
+function splitRow(value = "") {
+  const d = document.createElement("div");
+  d.className = "split-row";
+  d.innerHTML = `<input type="text" class="split-name" maxlength="40" placeholder="Friend's first name" autocomplete="off" value="${esc(value)}">
+    <button type="button" class="x split-x" aria-label="Remove name">×</button>`;
+  return d;
+}
+function syncAddName() {
+  const n = $("#splitNames").children.length;
+  $("#addName").hidden = n >= 3;
+}
+$("#addName").onclick = () => {
+  if ($("#splitNames").children.length >= 3) return;
+  const row = splitRow();
+  $("#splitNames").append(row);
+  row.querySelector("input").focus();
+  syncAddName();
+};
+$("#splitNames").addEventListener("click", (e) => {
+  const x = e.target.closest(".split-x");
+  if (x) { x.closest(".split-row").remove(); syncAddName(); }
+});
+
 $("#checkoutForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
@@ -172,6 +197,7 @@ $("#checkoutForm").addEventListener("submit", async (e) => {
     phone: f.phone.value.trim(),
     method: f.method.value,
     seller,
+    coNames: [...document.querySelectorAll(".split-name")].map((i) => i.value.trim()).filter(Boolean),
   };
   if (!body.firstName || !body.lastName) return ($("#coErr").textContent = "Enter your first and last name.");
   if (body.phone.replace(/\D/g, "").length < 10) return ($("#coErr").textContent = "Enter your 10-digit phone number.");
@@ -228,6 +254,7 @@ async function showOrder(code) {
   store.addCode(order.code);
   const amt = money(order.amountCents);
   const squares = `${order.squareLabels.join(", ")} on Board ${order.boardId}`;
+  const splitLine = order.coNames?.length ? `<p class="small">Names on ${order.squares.length > 1 ? "these squares" : "this square"}: <strong>${[order.firstName, ...order.coNames].map(esc).join(", ")}</strong>. ${esc(order.firstName)} pays and collects any winnings.</p>` : "";
   let body = "";
   if (order.status === "paid") {
     body = `<div class="banner good"><strong>You're in, ${esc(order.firstName)}! ✅</strong><br>Payment received for ${squares}.</div>
@@ -246,6 +273,7 @@ async function showOrder(code) {
   } else {
     body = `<div class="banner bad"><strong>This hold has ended.</strong><br>${squares} went back on the board because they weren't paid in time. If you already paid, contact ${esc(order.sellerName)}.</div>`;
   }
+  body += splitLine;
   body += `<p class="small"><strong>Save this page.</strong> Bookmark it or keep the link. It's where you check your squares and payment, and we don't send texts.</p>`;
   $("#main").innerHTML = `
     <div class="card">

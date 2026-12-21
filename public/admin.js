@@ -77,7 +77,7 @@ function orderCard(o) {
   const reminder = `Hi ${o.firstName}, just a reminder your Super Bowl square${o.squares.length > 1 ? "s" : ""} (${o.squareLabels.join(", ")}, Board ${o.boardId}) ${o.method === "venmo" ? `still need payment: ${money(o.amountCents)} on Venmo. Pay here: ${orderUrl(o)}` : `are waiting on ${money(o.amountCents)} cash to ${o.sellerName}.`} The hold ends ${when(o.expiresAt)}.`;
   const soon = new Date(o.expiresAt) - Date.now() < 12 * 36e5;
   return `<div class="card">
-    <div class="spread"><strong>${esc(o.firstName)} ${esc(o.lastName)}</strong>
+    <div class="spread"><strong>${esc(o.firstName)} ${esc(o.lastName)}</strong>${splitTag(o)}
       <span class="badge ${soon ? "danger" : "pending"}">${timeLeft(o.expiresAt)}</span></div>
     <div class="small">Board ${o.boardId}: <strong>${o.squareLabels.join(", ")}</strong> · ${money(o.amountCents)} · ${o.method === "venmo" ? "Venmo" : "Cash"} to ${esc(o.sellerName)}</div>
     <div class="small muted"><a href="tel:+1${o.phone}">${phoneFmt(o.phone)}</a> · code ${o.code} · ${when(o.createdAt)}${o.remindedAt ? " · reminder flagged" : ""}</div>
@@ -137,6 +137,11 @@ function renderVenmo() {
     <div class="banner info small">Payments arrive here from each admin's Gmail script. Ones with a matching order code and the right amount are marked paid automatically.</div>
     <h3>Needs review (${review.length})</h3>${review.map(card).join("") || `<p class="muted small">Nothing to review.</p>`}
     <h3>Recent</h3>${rest.map(card).join("") || `<p class="muted small">No Venmo payments received yet.</p>`}`;
+}
+
+/** "split with Sara, Joe" when a square has more names on it. */
+function splitTag(o) {
+  return o.coNames?.length ? `<div class="small muted">split with ${o.coNames.map(esc).join(", ")}</div>` : "";
 }
 
 function renderBoards() {
@@ -219,7 +224,7 @@ function renderGame() {
       return `<tr class="${l.type === "quarter" || l.type === "final" ? "won" : ""}">
         <td>${QL[l.quarter]} ${what}</td><td class="num">${l.afc}–${l.nfc}</td>
         <td>${l.squareIdx == null ? "–" : squareLabel(l.squareIdx)}</td>
-        <td>${o ? `${esc(o.firstName)} ${esc(o.lastName)}<div class="small"><a href="tel:+1${o.phone}">${phoneFmt(o.phone)}</a></div>` : l.squareIdx == null ? '<span class="muted">not drawn</span>' : '<span class="muted">unsold → final</span>'}</td>
+        <td>${o ? `${esc(o.firstName)} ${esc(o.lastName)}${splitTag(o)}<div class="small"><a href="tel:+1${o.phone}">${phoneFmt(o.phone)}</a></div>` : l.squareIdx == null ? '<span class="muted">not drawn</span>' : '<span class="muted">unsold → final</span>'}</td>
         <td class="num">${money(l.amountCents)}</td>
         <td>${o ? `<label class="small" style="margin:0;font-weight:400"><input type="checkbox" data-sent="${key}" ${sentSet.has(key) ? "checked" : ""}> paid</label>` : ""}</td></tr>`;
     }).join("");
@@ -271,7 +276,7 @@ function renderPaid() {
     <div class="card"><div class="spread"><h2 style="margin:0">Paid squares (${paid.reduce((s, o) => s + o.squares.length, 0)})</h2>
       <input type="text" id="search" placeholder="Search name, phone, square" value="${esc(st.search)}" style="max-width:240px"></div>
       <table><thead><tr><th>Who</th><th>Squares</th><th>How</th><th></th></tr></thead><tbody>
-      ${list.map((o) => `<tr><td><strong>${esc(o.firstName)} ${esc(o.lastName)}</strong><div class="small muted">${phoneFmt(o.phone)} · ${o.code}</div></td>
+      ${list.map((o) => `<tr><td><strong>${esc(o.firstName)} ${esc(o.lastName)}</strong>${splitTag(o)}<div class="small muted">${phoneFmt(o.phone)} · ${o.code}</div></td>
         <td>B${o.boardId} ${o.squareLabels.join(", ")}<div class="small muted">${money(o.amountCents)}</div></td>
         <td class="small">${o.paidVia === "cash" ? "Cash" : o.paidVia === "venmo_auto" ? "Venmo (auto)" : "Venmo"} to ${esc(o.sellerName)}<div class="muted">${esc(o.verifiedBy || "")}</div></td>
         <td class="num"><button class="btn ghost small" data-order="${o.id}" data-act="unmark_paid">Unpaid</button>
