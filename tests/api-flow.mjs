@@ -5,7 +5,7 @@ let cookie = "";
 async function call(path, body, { method } = {}) {
   const res = await fetch(B + path, {
     method: method || (body ? "POST" : "GET"),
-    headers: { ...(body ? { "content-type": "application/json" } : {}), cookie, ...(body?._auth ? { authorization: body._auth } : {}) },
+    headers: { ...(body ? { "content-type": "application/json" } : {}), cookie },
     body: body ? JSON.stringify(body) : undefined,
   });
   const sc = res.headers.get("set-cookie");
@@ -14,38 +14,47 @@ async function call(path, body, { method } = {}) {
 }
 const person = (i) => ({ firstName: `P${i}`, lastName: "Tester", phone: `612555${String(1000 + i)}` });
 
-// claim + conflict
-let r = await call("/api/claim", { boardId: 1, squares: [0, 1], ...person(1), method: "venmo", seller: "ryan" });
+// Private: with no login, nothing but the login call works, and nothing leaks
+let r;
+const pending = { boardId: 1, squares: [0], ...person(1) };
+for (const [path, body] of [["/api/boards"], ["/api/claim", pending], ["/api/waitlist", { ...person(1), boardId: 2 }], ["/api/admin/state"], ["/api/admin/games"],
+  ["/api/admin/order", { orderId: 1, action: "mark_paid" }], ["/api/admin/board", { boardId: 1, action: "open" }], ["/api/admin/score", { action: "start" }]]) {
+  r = await call(path, body);
+  assert.equal(r.status, 401, `${path} must need a login`);
+  assert.deepEqual(Object.keys(r.data), ["error"]);
+}
+cookie = "sb_admin=" + Buffer.from(JSON.stringify({ u: "ryan", exp: Date.now() + 1e9 })).toString("base64url") + ".forged";
+assert.equal((await call("/api/boards")).status, 401, "forged cookie");
+cookie = "";
+for (const path of ["/api/venmo-email", "/api/order/ABCDEF", "/b/1/ryan", "/og.jpg"]) assert.equal((await call(path)).status, 404, `${path} is gone`);
+r = await call("/api/login", { user: "ryan", password: "nope" });
+assert.equal(r.status, 401);
+r = await call("/api/login", { user: "ryan", password: "ryanpass123" });
+assert.equal(r.status, 200);
+console.log("✓ private: every endpoint needs a login, public pages and Venmo intake are gone");
+
+// add people + conflict
+r = await call("/api/claim", { boardId: 1, squares: [0, 1], ...person(1), seller: "ryan" });
 assert.equal(r.status, 201, JSON.stringify(r.data));
 const o1 = r.data.order;
 assert.equal(o1.amountCents, 20000);
-assert.match(o1.venmoLink, /recipients=ryan-test/);
-r = await call("/api/claim", { boardId: 1, squares: [1, 2], ...person(2), method: "cash", seller: "brock" });
+assert.ok(!/venmo/i.test(JSON.stringify(r.data)));
+r = await call("/api/claim", { boardId: 1, squares: [1, 2], ...person(2), seller: "brock" });
 assert.equal(r.status, 409); assert.deepEqual(r.data.taken, [1]);
-r = await call("/api/claim", { boardId: 2, squares: [5], ...person(2), method: "cash", seller: "brock" });
+r = await call("/api/claim", { boardId: 2, squares: [5], ...person(2), seller: "brock" });
 assert.equal(r.status, 409, "board 2 closed");
-r = await call("/api/claim", { boardId: 1, squares: [2], firstName: "x", lastName: "y", phone: "123", method: "cash" });
+r = await call("/api/claim", { boardId: 1, squares: [2], firstName: "x", lastName: "y", phone: "123" });
 assert.equal(r.status, 400);
-console.log("✓ claims and conflicts");
+r = await call("/api/claim", { boardId: 1, squares: [2], firstName: "No", lastName: "Phone" });
+assert.equal(r.status, 201, "phone is optional"); assert.equal(r.data.order.seller, "ryan", "defaults to whoever is logged in");
+r = await call("/api/admin/order", { orderId: (await call("/api/admin/state")).data.orders.find((o) => o.code === o1.code).id, action: "mark_paid" });
+assert.equal(r.status, 200);
+console.log("✓ adding people, conflicts, optional phone");
 
 // Concurrency: 5 people race for the same square
-const race = await Promise.all([10, 11, 12, 13, 14].map((i) => call("/api/claim", { boardId: 1, squares: [50], ...person(i), method: "cash" })));
+const race = await Promise.all([10, 11, 12, 13, 14].map((i) => call("/api/claim", { boardId: 1, squares: [50], ...person(i) })));
 assert.equal(race.filter((x) => x.status === 201).length, 1, "exactly one wins the race");
 console.log("✓ race for one square: one winner");
-
-// Venmo webhook
-const auth = "Bearer ryan-webhook-secret-123456";
-r = await call("/api/venmo-email", { _auth: "Bearer wrong", admin: "ryan", messageId: "m0", subject: "A paid you $1.00", body: "" });
-assert.equal(r.status, 403);
-r = await call("/api/venmo-email", { _auth: auth, admin: "ryan", messageId: "m1", subject: "P1 Tester paid you $200.00", body: `Note: ${o1.venmoNote}` });
-assert.deepEqual(r.data.matched, [o1.code]);
-r = await call("/api/venmo-email", { _auth: auth, admin: "ryan", messageId: "m1", subject: "P1 Tester paid you $200.00", body: `Note: ${o1.venmoNote}` });
-assert.equal(r.data.duplicate, true);
-r = await call(`/api/order/${o1.code}`);
-assert.equal(r.data.order.status, "paid");
-r = await call("/api/venmo-email", { _auth: auth, admin: "ryan", messageId: "m2", subject: "Random Person paid you $100.00", body: "for squares" });
-assert.match(r.data.issue, /No order code/);
-console.log("✓ venmo auto-match, duplicate, unmatched");
 
 // Waitlist
 r = await call("/api/waitlist", { ...person(20), squaresWanted: 2, seller: "brock" });
@@ -53,15 +62,9 @@ assert.equal(r.status, 201);
 
 // Admin
 r = await call("/api/admin/state");
-assert.equal(r.status, 401);
-r = await call("/api/admin/login", { user: "ryan", password: "nope" });
-assert.equal(r.status, 401);
-r = await call("/api/admin/login", { user: "ryan", password: "ryanpass123" });
-assert.equal(r.status, 200);
-r = await call("/api/admin/state");
 assert.equal(r.status, 200);
 const st = r.data;
-assert.equal(st.venmo.filter((v) => v.status === "unmatched").length, 1);
+assert.ok(!/venmo/i.test(JSON.stringify(st)));
 assert.equal(st.waitlist.length, 1);
 
 // Fill board 1: everyone else buys cash, admin marks paid.
@@ -69,7 +72,7 @@ const open = st.boards[0].squares.map((s, i) => (s.s === "open" ? i : -1)).filte
 let n = 100;
 for (let k = 0; k < open.length; k += 10) {
   const chunk = open.slice(k, k + 10);
-  r = await call("/api/claim", { boardId: 1, squares: chunk, ...person(n++), method: "cash", seller: "brock" });
+  r = await call("/api/claim", { boardId: 1, squares: chunk, ...person(n++), seller: "brock" });
   assert.equal(r.status, 201, JSON.stringify(r.data));
 }
 r = await call("/api/admin/state");
@@ -77,23 +80,21 @@ assert.equal(r.data.boards[0].counts.open, 0);
 r = await call("/api/admin/board", { boardId: 1, action: "draw" });
 assert.equal(r.status, 409, "can't draw with unpaid");
 for (const o of r.data && (await call("/api/admin/state")).data.orders.filter((o) => o.status === "pending")) {
-  const x = await call("/api/admin/order", { orderId: o.id, action: "mark_paid", via: "cash" });
+  const x = await call("/api/admin/order", { orderId: o.id, action: "mark_paid" });
   assert.equal(x.status, 200);
 }
 r = await call("/api/admin/board", { boardId: 1, action: "draw" });
 assert.equal(r.status, 200, JSON.stringify(r.data));
-r = await call("/api/claim", { boardId: 1, squares: [3], ...person(999), method: "cash" });
+r = await call("/api/claim", { boardId: 1, squares: [3], ...person(999) });
 assert.equal(r.status, 409);
 console.log("✓ board filled, paid, numbers drawn & locked");
 
 // Board 2: waitlist first
 r = await call("/api/admin/board", { boardId: 2, action: "open_waitlist", hours: 24 });
 assert.equal(r.status, 200);
-r = await call("/api/claim", { boardId: 2, squares: [0], ...person(500), method: "cash" });
-assert.equal(r.status, 409, "not on waitlist");
-r = await call("/api/claim", { boardId: 2, squares: [0, 1], ...person(20), method: "venmo", seller: "brock" });
-assert.equal(r.status, 201, "waitlist person can buy");
-assert.match(r.data.order.venmoLink, /recipients=brock-test/);
+r = await call("/api/claim", { boardId: 2, squares: [0, 1], ...person(20), seller: "brock" });
+assert.equal(r.status, 201);
+assert.equal((await call("/api/admin/state")).data.waitlist[0].status, "bought");
 console.log("✓ board 2 waitlist priority");
 
 // Game: 0-0, TD+PAT, end Q1, overturned FG, halftime, Q3 end, safety, final

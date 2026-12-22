@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { computePayouts, drawNumbers, gameState, winningSquare } from "../lib/game.mjs";
-import { matchPayment, parseVenmoEmail } from "../lib/venmo.mjs";
 import { normalizePhone } from "../lib/util.mjs";
 
 // Identity numbers: column digit = column index, row digit = row index.
@@ -66,20 +65,6 @@ test("game state follows quarters and overtime", () => {
   const s = gameState([ev("start", 1, 0, 0), ev("quarter_end", 1, 0, 0)]);
   assert.equal(s.quarter, 2);
   assert.equal(gameState([ev("quarter_end", 4, 10, 10)]).quarter, 5);
-});
-
-test("venmo email parsing and matching", () => {
-  const p = parseVenmoEmail("Jane Doe paid you $200.00", "Board 1 K7Q2XM\nPayment ID 123");
-  assert.equal(p.payerName, "Jane Doe");
-  assert.equal(p.amountCents, 20000);
-  assert.ok(p.codes.includes("K7Q2XM"));
-  assert.equal(parseVenmoEmail("You paid Jane $5.00", ""), null);
-  const order = { id: 1, code: "K7Q2XM", status: "pending", amount_cents: 20000 };
-  assert.deepEqual(matchPayment(p, [order]).paidOrderIds, [1]);
-  assert.match(matchPayment({ ...p, amountCents: 10000 }, [order]).issue, /comes to \$200/);
-  assert.match(matchPayment(p, []).issue, /No order code/);
-  const two = [order, { id: 2, code: "ABCDEF", status: "pending", amount_cents: 10000 }];
-  assert.deepEqual(matchPayment({ ...p, amountCents: 30000 }, two).paidOrderIds, [1, 2]);
 });
 
 test("phone normalization", () => {

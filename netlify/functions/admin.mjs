@@ -1,4 +1,4 @@
-import { checkPassword, clearCookie, currentAdmin, requireAdmin, sessionCookie } from "../../lib/auth.mjs";
+import { clearCookie, currentAdmin, requireAdmin } from "../../lib/auth.mjs";
 import { q, tx } from "../../lib/db.mjs";
 import { drawNumbers, gameState } from "../../lib/game.mjs";
 import { housekeepAndNotify, publicOrder, squareLabel } from "../../lib/orders.mjs";
@@ -7,17 +7,11 @@ import { edgeNames, fetchGame, gameTitle, isSuperBowl, topSideFor, upcomingGames
 import { refreshTeams, syncGame } from "../../lib/autoscore.mjs";
 import { earlierSelling, openNextBoard, openedMessage } from "../../lib/queue.mjs";
 import { notifyAdmins } from "../../lib/notify.mjs";
-import { ADMINS, HOLD_HOURS, HttpError, cleanName, handle, json, readJson, siteUrl, venmoUsername } from "../../lib/util.mjs";
+import { ADMINS, HOLD_HOURS, HttpError, cleanName, handle, json, readJson } from "../../lib/util.mjs";
 
 export default handle(async (req, context) => {
   const action = context.params.action;
 
-  if (action === "login" && req.method === "POST") {
-    const { user, password } = await readJson(req);
-    const u = String(user || "").toLowerCase();
-    if (!checkPassword(u, password)) throw new HttpError(401, "Wrong name or password.");
-    return json({ ok: true, user: u }, 200, { "set-cookie": sessionCookie(u) });
-  }
   if (action === "logout") return json({ ok: true }, 200, { "set-cookie": clearCookie });
   if (action === "me") {
     const u = currentAdmin(req);
@@ -38,7 +32,6 @@ export default handle(async (req, context) => {
 
   switch (action) {
     case "order": return json(await orderAction(me, body));
-    case "venmo": return json(await venmoAction(me, body));
     case "board": return json(await boardAction(me, body));
     case "score": return json(await scoreAction(me, body));
     case "game": return json(await gameAction(me, body));
@@ -53,24 +46,21 @@ export const config = { path: "/api/admin/:action" };
 async function adminState(context, me) {
   await housekeepAndNotify(context);
   const { boards, orders, events, games } = await loadCore();
-  const [recent, waitlist, venmo, sent] = await Promise.all([
+  const [recent, waitlist, sent] = await Promise.all([
     q(`SELECT * FROM orders WHERE status IN ('released','refunded') ORDER BY COALESCE(released_at, created_at) DESC LIMIT 50`),
     q(`SELECT * FROM waitlist WHERE status <> 'removed' ORDER BY created_at`),
-    q(`SELECT * FROM venmo_payments ORDER BY received_at DESC LIMIT 200`),
     q(`SELECT board_id, event_id, sent_at, sent_by FROM payouts_sent`),
   ]);
-  const fullOrder = (o) => ({ ...publicOrder(o), id: o.id, lastName: o.last_name, phone: o.phone, paidVia: o.paid_via, verifiedBy: o.verified_by, releasedReason: o.released_reason, releasedAt: o.released_at, notes: o.notes, remindedAt: o.reminded_at });
+  const fullOrder = (o) => ({ ...publicOrder(o), id: o.id, lastName: o.last_name, phone: o.phone, verifiedBy: o.verified_by, releasedReason: o.released_reason, releasedAt: o.released_at, notes: o.notes, remindedAt: o.reminded_at });
   return {
     me,
-    admins: Object.fromEntries(Object.entries(ADMINS).map(([id, a]) => [id, { ...a, venmo: venmoUsername(id) || null }])),
-    siteUrl: siteUrl(context),
+    admins: ADMINS,
     holdHours: HOLD_HOURS,
     boards: boards.map((b) => boardView(b, orders, events, { admin: true })),
     games: games.map((g) => gameView(events, g)),
     orders: orders.map(fullOrder),
     closedOrders: recent.map(fullOrder),
     waitlist: waitlist.map((w) => ({ id: w.id, boardId: w.board_id, firstName: w.first_name, lastName: w.last_name, phone: w.phone, squaresWanted: w.squares_wanted, seller: w.seller, status: w.status, createdAt: w.created_at, notifiedAt: w.notified_at })),
-    venmo: venmo.map((v) => ({ id: v.id, admin: v.admin, receivedAt: v.received_at, payerName: v.payer_name, amountCents: v.amount_cents, subject: v.subject, status: v.status, issue: v.issue, matchedOrderIds: v.matched_order_ids, suggestedOrderId: v.suggested_order_id, matchedBy: v.matched_by })),
     payoutsSent: sent.map((s) => ({ boardId: s.board_id, eventId: s.event_id, sentAt: s.sent_at, sentBy: s.sent_by })),
   };
 }
@@ -91,7 +81,7 @@ async function reclaim(c, o) {
     throw new HttpError(409, `Some of ${o.code}'s squares were taken by someone else after the hold expired. Release it and have them pick again.`);
 }
 
-async function orderAction(me, { orderId, action, via, notes }) {
+async function orderAction(me, { orderId, action, notes }) {
   return tx(async (c) => {
     const o = (await c.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [orderId])).rows[0];
     if (!o) throw new HttpError(404, "No such order.");
@@ -99,10 +89,9 @@ async function orderAction(me, { orderId, action, via, notes }) {
       case "mark_paid": {
         if (o.status === "paid") return { ok: true };
         if (o.status !== "pending") await reclaim(c, o);
-        const paidVia = via === "cash" ? "cash" : "venmo_manual";
         await c.query(
-          `UPDATE orders SET status = 'paid', paid_at = NOW(), paid_via = $2, verified_by = $3, released_at = NULL, released_reason = NULL WHERE id = $1`,
-          [o.id, paidVia, me]
+          `UPDATE orders SET status = 'paid', paid_at = NOW(), paid_via = 'manual', verified_by = $2, released_at = NULL, released_reason = NULL WHERE id = $1`,
+          [o.id, me]
         );
         return { ok: true };
       }
@@ -144,40 +133,6 @@ async function orderAction(me, { orderId, action, via, notes }) {
       default:
         throw new HttpError(400, "Unknown order action.");
     }
-  });
-}
-
-async function venmoAction(me, { paymentId, action, orderIds }) {
-  return tx(async (c) => {
-    const p = (await c.query(`SELECT * FROM venmo_payments WHERE id = $1 FOR UPDATE`, [paymentId])).rows[0];
-    if (!p) throw new HttpError(404, "No such payment.");
-    if (action === "ignore") {
-      await c.query(`UPDATE venmo_payments SET status = 'ignored', matched_by = $2 WHERE id = $1`, [p.id, me]);
-      return { ok: true };
-    }
-    if (action === "unignore") {
-      await c.query(`UPDATE venmo_payments SET status = 'unmatched' WHERE id = $1`, [p.id]);
-      return { ok: true };
-    }
-    if (action === "apply") {
-      const ids = (orderIds ?? []).map(Number).filter(Boolean);
-      if (!ids.length) throw new HttpError(400, "Pick the order(s) this payment covers.");
-      const orders = (await c.query(`SELECT * FROM orders WHERE id = ANY($1::int[]) FOR UPDATE`, [ids])).rows;
-      for (const o of orders) {
-        if (o.status === "paid") continue;
-        if (o.status !== "pending") await reclaim(c, o);
-        await c.query(
-          `UPDATE orders SET status = 'paid', paid_at = NOW(), paid_via = 'venmo_manual', verified_by = $2, released_at = NULL, released_reason = NULL WHERE id = $1`,
-          [o.id, `${me} (venmo:${p.admin})`]
-        );
-      }
-      await c.query(
-        `UPDATE venmo_payments SET status = 'matched', matched_order_ids = $2, matched_by = $3 WHERE id = $1`,
-        [p.id, ids, me]
-      );
-      return { ok: true };
-    }
-    throw new HttpError(400, "Unknown payment action.");
   });
 }
 

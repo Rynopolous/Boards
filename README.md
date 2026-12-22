@@ -1,13 +1,12 @@
 # Super Bowl Squares
 
-Two 10x10 boards, $100 a square. Buyers pick squares from a texted link, pay by Venmo or cash, and their squares stay held (48h) until paid. Admins (Ryan, Brock) get phone push notifications, verify payments, open Board 2 to the waitlist, draw numbers, and score the game live.
+Private site for Ryan and Brock to organize and run football squares boards. Nobody else has access: every page and API call that shows or changes data needs an admin login. Admins add people to squares, mark them paid, draw numbers, and score the game live. The site doesn't handle or track payment methods.
 
 ## Pieces
-- `public/`: buyer page (`index.html`) and admin page (`admin.html`). No build step.
-- `netlify/functions/`: API (claim, boards, order status, waitlist, admin, Venmo email intake, hourly cleanup).
+- `public/`: board page where admins add people (`index.html`) and admin page (`admin.html`). No build step.
+- `netlify/functions/`: API (login, claim, boards, waitlist, admin, hourly cleanup, auto scoring).
 - `netlify/database/migrations/`: Netlify Database (Postgres) schema.
 - `lib/`: shared logic. `lib/game.mjs` has all payout rules.
-- `tools/venmo-gmail.gs`: Google Apps Script each admin installs in the Gmail that gets Venmo emails.
 - `tools/local-server.mjs`: run everything locally with an in-memory database.
 
 ## Environment variables (Netlify > Project configuration > Environment variables, scope Functions)
@@ -15,12 +14,10 @@ Two 10x10 boards, $100 a square. Buyers pick squares from a texted link, pay by 
 |---|---|
 | `SESSION_SECRET` | Long random string (signs admin logins) |
 | `ADMIN_PASSWORD_RYAN`, `ADMIN_PASSWORD_BROCK` | Admin passwords (8+ characters) |
-| `VENMO_USERNAME_RYAN`, `VENMO_USERNAME_BROCK` | Venmo usernames, without @ |
-| `VENMO_WEBHOOK_SECRET_RYAN`, `VENMO_WEBHOOK_SECRET_BROCK` | Long random strings; each goes into that admin's Gmail script |
 | `NTFY_TOPICS` | Comma-separated private ntfy topic names for push alerts |
 
 ## Links
-- Ryan's selling link: `https://SITE/?s=ryan` · Brock's: `https://SITE/?s=brock`
+- Boards: `https://SITE/`
 - Admin: `https://SITE/admin.html`
 
 ## Payout rules (lib/game.mjs)

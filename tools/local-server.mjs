@@ -34,7 +34,7 @@ class Pattern {
   }
 }
 const fns = [];
-for (const name of ["boards", "claim", "order", "waitlist", "admin", "venmo-email", "hourly", "share"]) {
+for (const name of ["boards", "claim", "login", "waitlist", "admin", "hourly"]) {
   const mod = await import(join(root, "netlify/functions", `${name}.mjs`));
   const paths = [].concat(mod.config?.path ?? []);
   for (const p of paths) fns.push({ name, pattern: new Pattern(p), handler: mod.default });

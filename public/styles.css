@@ -125,7 +125,6 @@ header.top p { margin: 0 0 12px; opacity: .8; font-size: .9rem; }
   background: var(--navy); color: #fff; text-decoration: none;
 }
 .btn.big { width: 100%; padding: 14px; font-size: 1.05rem; }
-.btn.venmo { background: #008cff; }
 .btn.green { background: var(--field); }
 .btn.ghost { background: transparent; color: var(--navy-2); border: 1px solid var(--line); }
 .btn.danger { background: transparent; color: var(--danger); border: 1px solid #f3b8b3; }

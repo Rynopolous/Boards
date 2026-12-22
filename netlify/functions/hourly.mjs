@@ -16,7 +16,7 @@ export default async (req, context) => {
   if (due.length) {
     await notifyAdmins(
       `${due.length} unpaid hold${due.length > 1 ? "s" : ""} need a reminder`,
-      due.map((o) => `${displayName(o.first_name, o.last_name)}: Board ${o.board_id} ${o.squares.map(squareLabel).join(", ")}, ${o.method}`).join("\n") +
+      due.map((o) => `${displayName(o.first_name, o.last_name)}: Board ${o.board_id} ${o.squares.map(squareLabel).join(", ")}`).join("\n") +
         `\nTap to open the admin page and text them.`,
       { url: `${siteUrl(context)}/admin.html`, tags: "bell" }
     );

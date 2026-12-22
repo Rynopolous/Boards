@@ -4,14 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Football Squares</title>
-  <meta name="description" content="Pick your football squares.">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Football Squares">
-  <meta property="og:title" content="Football Squares">
-  <meta property="og:description" content="Pick your squares. Pay by Venmo or cash.">
-  <meta property="og:image" content="https://rynopolous-squares.netlify.app/og.jpg">
-  <meta property="og:url" content="https://rynopolous-squares.netlify.app/">
-  <meta name="twitter:card" content="summary_large_image">
+  <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#0f1f3a">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -20,8 +13,8 @@
 <body>
   <header class="top">
     <div class="wrap">
-      <h1><img class="logo" src="/logo.svg" alt="" width="34" height="34"> Football Squares</h1>
-      <p id="subtitle">$100 a square · pays on every score change</p>
+      <div class="spread"><h1><img class="logo" src="/logo.svg" alt="" width="34" height="34"> Football Squares</h1><a class="small" href="/admin.html" style="color:#fff">Admin</a></div>
+      <p id="subtitle"></p>
       <nav class="tabs" id="tabs" role="tablist"></nav>
     </div>
   </header>
@@ -43,25 +36,21 @@
   <dialog id="checkout">
     <form class="dbody" id="checkoutForm" method="dialog" novalidate>
       <button class="x" value="cancel" type="button" data-close aria-label="Close">×</button>
-      <h2>Claim your squares</h2>
+      <h2>Add someone to these squares</h2>
       <p class="muted small" id="coSummary"></p>
       <div class="two">
-        <div><label for="fn">First name</label><input id="fn" name="firstName" type="text" autocomplete="given-name" required maxlength="40"></div>
-        <div><label for="ln">Last name</label><input id="ln" name="lastName" type="text" autocomplete="family-name" required maxlength="40"></div>
+        <div><label for="fn">First name</label><input id="fn" name="firstName" type="text" autocomplete="off" required maxlength="40"></div>
+        <div><label for="ln">Last name</label><input id="ln" name="lastName" type="text" autocomplete="off" required maxlength="40"></div>
       </div>
       <div id="splitNames"></div>
-      <button type="button" class="linkish small" id="addName">+ Add name <span class="muted">(splitting with friends?)</span></button>
-      <label for="ph">Mobile phone</label>
-      <input id="ph" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(612) 555-1234" required>
-      <label>How will you pay?</label>
-      <div class="choice">
-        <label><input type="radio" name="method" value="venmo" checked> Venmo</label>
-        <label><input type="radio" name="method" value="cash"> Cash</label>
-      </div>
-      <p class="small muted" id="coSeller"></p>
-      <p class="small muted" id="coHold">Your squares are held for 48 hours. If they aren't paid by then, they go back on the board.</p>
+      <button type="button" class="linkish small" id="addName">+ Add name <span class="muted">(splitting a square?)</span></button>
+      <label for="ph">Mobile phone <span class="muted" style="font-weight:400">(optional)</span></label>
+      <input id="ph" name="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="(612) 555-1234">
+      <label for="seller">Who collects the money?</label>
+      <select id="seller" name="seller"><option value="ryan">Ryan</option><option value="brock">Brock</option></select>
+      <p class="small muted" id="coHold"></p>
       <div class="err" id="coErr"></div>
-      <button class="btn big green" id="coSubmit" type="submit">Hold my squares</button>
+      <button class="btn big green" id="coSubmit" type="submit">Add to the board</button>
     </form>
   </dialog>
 
@@ -71,18 +60,18 @@
       <h2 id="wTitle">Waitlist</h2>
       <p class="muted small" id="wText">People on the waitlist get first pick before the board opens to everyone.</p>
       <div class="two">
-        <div><label for="wfn">First name</label><input id="wfn" name="firstName" type="text" autocomplete="given-name" required maxlength="40"></div>
-        <div><label for="wln">Last name</label><input id="wln" name="lastName" type="text" autocomplete="family-name" required maxlength="40"></div>
+        <div><label for="wfn">First name</label><input id="wfn" name="firstName" type="text" autocomplete="off" required maxlength="40"></div>
+        <div><label for="wln">Last name</label><input id="wln" name="lastName" type="text" autocomplete="off" required maxlength="40"></div>
       </div>
       <label for="wph">Mobile phone</label>
-      <input id="wph" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(612) 555-1234" required>
-      <label for="wn">How many squares would you like?</label>
+      <input id="wph" name="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="(612) 555-1234" required>
+      <label for="wn">How many squares do they want?</label>
       <select id="wn" name="squaresWanted">
         <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
         <option>6</option><option>7</option><option>8</option><option>9</option><option>10</option>
       </select>
       <div class="err" id="wErr"></div>
-      <button class="btn big" type="submit">Add me to the waitlist</button>
+      <button class="btn big" type="submit">Add to the waitlist</button>
     </form>
   </dialog>
 
